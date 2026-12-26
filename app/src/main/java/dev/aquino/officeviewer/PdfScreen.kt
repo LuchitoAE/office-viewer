@@ -1,7 +1,11 @@
 package dev.aquino.officeviewer
 
+import android.net.Uri
 import android.util.Log
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -19,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -50,11 +55,23 @@ private const val CURRENT_MATCH_COLOR = 0xFFFFB74D.toInt()
 @Composable
 fun PdfScreen(
     document: PdfDocument,
+    marks: PdfMarks,
     name: String,
     lastPosition: () -> ReadingPosition?,
     onPositionChange: (ReadingPosition) -> Unit,
     onOpenOther: () -> Unit,
+    onSave: (Uri) -> Unit,
 ) {
+    // Al guardar se pasa a la copia: la posición debe ir ya a su nombre.
+    val currentOnPositionChange by rememberUpdatedState(onPositionChange)
+    val chooseCopy = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DocumentType.PDF.mime)) {
+        it?.let(onSave)
+    }
+    val suffix = stringResource(R.string.save_copy_suffix)
+    val save = {
+        val copy = marks.copy
+        if (copy != null) onSave(copy) else chooseCopy.launch(copyName(name, suffix, DocumentType.PDF.extension))
+    }
     val pdfState = rememberPdfViewerState()
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     var loaded by remember { mutableStateOf(false) }
@@ -70,15 +87,17 @@ fun PdfScreen(
     }
 
     BackHandler(enabled = searching) { searching = false }
+    BackHandler(enabled = marks.editing) { marks.editing = false }
 
     LaunchedEffect(loaded) {
         if (!loaded) return@LaunchedEffect
         lastPosition()?.takeIf { it.page < document.pageCount }?.let {
             pdfState.scrollToPosition(PdfPoint(it.page, it.x, it.y))
         }
-        snapshotFlow { Triple(pdfState.firstVisiblePage, pdfState.firstVisiblePageOffset, pdfState.zoom) }
+        // Al cambiar de copia hay que guardar la posición aunque no se mueva la página.
+        snapshotFlow { listOf(pdfState.firstVisiblePage, pdfState.firstVisiblePageOffset, pdfState.zoom, marks.copy) }
             .debounce(300)
-            .collect { pdfState.centerPoint(viewport)?.let(onPositionChange) }
+            .collect { pdfState.centerPoint(viewport)?.let(currentOnPositionChange) }
     }
 
     LaunchedEffect(searching, query) {
@@ -117,32 +136,51 @@ fun PdfScreen(
                     onNext = { step(1) },
                     onClose = { searching = false },
                 )
+            } else if (marks.editing) {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.mark_title)) },
+                    navigationIcon = {
+                        IconButton(onClick = { marks.editing = false }) {
+                            Icon(painterResource(R.drawable.ic_check), stringResource(R.string.mark_done))
+                        }
+                    },
+                    actions = { SaveButton(marks, save) },
+                )
             } else {
                 TopAppBar(
                     title = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     actions = {
+                        IconButton(
+                            onClick = {
+                                pdfState.clearCurrentSelection()
+                                marks.editing = true
+                            },
+                            enabled = loaded,
+                        ) {
+                            Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.mark_title))
+                        }
                         if (modernPdfRenderer) {
                             IconButton(onClick = { searching = true }) {
                                 Icon(painterResource(R.drawable.ic_search), stringResource(R.string.search))
                             }
                         }
-                        TextButton(onClick = onOpenOther) { Text(stringResource(R.string.open_other)) }
+                        if (marks.unsaved) SaveButton(marks, save)
+                        else TextButton(onClick = onOpenOther) { Text(stringResource(R.string.open_other)) }
                     },
                 )
             }
         },
+        bottomBar = { if (marks.editing) MarkBar(marks) },
     ) { padding ->
-        PdfViewer(
-            pdfDocument = document,
-            state = pdfState,
-            modifier = Modifier
-                .padding(padding)
-                .consumeWindowInsets(padding)
-                .imePadding()
-                .fillMaxSize()
-                .onSizeChanged { viewport = it },
-            onFirstContentLoad = { loaded = true },
-        )
+        Box(Modifier.padding(padding).consumeWindowInsets(padding).imePadding().fillMaxSize()) {
+            PdfViewer(
+                pdfDocument = document,
+                state = pdfState,
+                modifier = Modifier.fillMaxSize().onSizeChanged { viewport = it },
+                onFirstContentLoad = { loaded = true },
+            )
+            if (loaded) MarkLayer(marks, document, pdfState, Modifier.fillMaxSize())
+        }
     }
 }
 

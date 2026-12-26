@@ -19,7 +19,7 @@ import dev.aquino.officeviewer.docx.verifiedCopy
  * Un documento de Word abierto y su edición. Se edita un párrafo cada vez; vive en el ViewModel
  * para que girar el teléfono no pierda los cambios.
  */
-class WordSession(initial: WordContent) {
+class WordSession(initial: WordContent) : CopySession {
     private val doc = initial.doc
     private val editor = DocEditor(doc.body)
 
@@ -39,15 +39,13 @@ class WordSession(initial: WordContent) {
 
     /** Identifica el campo en pantalla; cada campo debe pasarlo en [onInputChange]. */
     val inputKey: Any get() = activeId to resets
-    var saving by mutableStateOf(false)
-
-    /** La copia en la que se guarda, una vez elegida. */
-    var copy: Uri? = null
+    override var saving by mutableStateOf(false)
+    override var copy: Uri? = null
 
     /** Formato elegido sin texto seleccionado, para lo próximo que se escriba. */
     private var typing by mutableStateOf<RunStyle?>(null)
 
-    var unsaved by mutableStateOf(false)
+    override var unsaved by mutableStateOf(false)
         private set
     var canUndo by mutableStateOf(false)
         private set

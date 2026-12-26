@@ -33,6 +33,16 @@
     <string name="edit_bullets">Viñetas</string>
     <string name="edit_undo">Deshacer</string>
     <string name="edit_redo">Rehacer</string>
+    <string name="mark_title">Anotar</string>
+    <string name="mark_done">Terminar de anotar</string>
+    <string name="mark_area">Página: un dedo marca, dos dedos mueven y amplían</string>
+    <string name="mark_highlight">Resaltar</string>
+    <string name="mark_underline">Subrayar</string>
+    <string name="mark_pen">Dibujar</string>
+    <string name="mark_eraser">Borrar</string>
+    <string name="mark_eraser_hint">Toca una marca para borrarla</string>
+    <string name="mark_color">Color %1$d</string>
+    <string name="save_over_original">Elige otro nombre: el original no se modifica.</string>
     <string name="save">Guardar</string>
     <string name="save_copy">Guardar copia</string>
     <string name="save_copy_suffix">(editado)</string>

@@ -199,12 +199,16 @@ Pendientes:
 | v0.2.0 | Lector de Word |
 | v0.3.0 | Lector de Excel |
 | v0.4.0 | Edición básica de Word en una copia |
+| v0.5.0 | Anotaciones en PDF: resaltar, subrayar, dibujar y borrar, en una copia |
 
-Probado en emuladores con Android 9 y 16. Sin probar: teléfono real, Android 10–15 y PDF muy grandes.
+Probado en emuladores con Android 9 y 16. El usuario abrió la v0.4.0 y le funcionó bien. Sin probar: Android 10–15 y PDF muy grandes.
+
+Guardado de anotaciones contrastado con 1134 PDF de prueba de pdf.js: 1104 se guardan; el resto están dañados o piden contraseña. Las copias se revisaron con PDFium.
 
 ### Límites conocidos
 
 - **General**: no abre .doc, .xls ni documentos de Office con contraseña. Tampoco PowerPoint.
+- **Anotaciones en PDF**: solo se borran las puestas con esta app; sin notas de texto ni grosor de trazo. En Android 9 y otros sin motor moderno, el resaltado es una franja recta que no se ajusta al texto. En texto escrito de lado, el subrayado sale en el extremo de las líneas. Si Android cierra la app, lo no guardado se pierde.
 - **Word**: no muestra encabezados, pies, notas al pie, gráficos ni SmartArt; imágenes EMF/WMF como aviso; tablas anidadas aplanadas.
 - **Edición de Word**: no se editan párrafos con imágenes, campos o símbolos especiales; no se insertan tablas ni imágenes (el modelo `DocEditor` ya permite tablas y reemplazar todo); al editar un párrafo se aceptan sus cambios registrados. Si Android cierra la app en segundo plano, lo no guardado se pierde. Una tecla pulsada a menos de unos 100 ms de Enter puede perderse.
 - **Excel**: solo lectura; sin gráficos, imágenes, formato condicional ni comentarios; las fracciones se muestran como decimales.

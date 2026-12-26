@@ -68,7 +68,15 @@ fun ViewerApp(viewModel: ViewerViewModel, updates: UpdateViewModel) {
                 val savePosition = { position: ReadingPosition -> viewModel.savePosition(state.uri, position) }
                 when (val document = state.document) {
                     is OpenDocument.Pdf ->
-                        PdfScreen(document.pdf, state.name, lastPosition, savePosition, pickDocument)
+                        PdfScreen(
+                            document = document.pdf,
+                            marks = document.marks,
+                            name = state.name,
+                            lastPosition = lastPosition,
+                            onPositionChange = savePosition,
+                            onOpenOther = pickDocument,
+                            onSave = { viewModel.savePdf(document, it) },
+                        )
                     is OpenDocument.Word ->
                         WordScreen(
                             session = document.session,

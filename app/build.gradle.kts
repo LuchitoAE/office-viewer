@@ -6,7 +6,7 @@ plugins {
 }
 
 // Única fuente de la versión. Se puede forzar con -PappVersion=0.0.1 para probar el actualizador.
-val appVersion = providers.gradleProperty("appVersion").getOrElse("0.4.0")
+val appVersion = providers.gradleProperty("appVersion").getOrElse("0.5.0")
 
 // La clave de firma vive fuera del repo; sin ella, el APK de release sale sin firmar.
 val keystore = File(System.getProperty("user.home"), ".config/office-viewer/keystore.properties")
@@ -41,9 +41,16 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
         }
+    }
+    packaging {
+        // Arrastrado por PdfBox: tablas de cifrado poscuántico que ocupan más que toda la app.
+        resources.excludes += "org/bouncycastle/pqc/**"
+    }
+    testOptions {
+        unitTests.isReturnDefaultValues = true // PdfBox escribe en el log de Android
     }
     buildFeatures {
         compose = true
@@ -61,6 +68,7 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.pdf.compose)
     implementation(libs.pdf.document.service)
+    implementation(libs.pdfbox) // solo para escribir las anotaciones
 
     testImplementation(libs.junit)
     testImplementation(libs.truth)

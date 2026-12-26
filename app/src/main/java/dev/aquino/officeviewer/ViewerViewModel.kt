@@ -11,6 +11,7 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.pdf.PdfDocument
@@ -18,6 +19,8 @@ import androidx.pdf.PdfPasswordException
 import androidx.pdf.SandboxedPdfLoader
 import dev.aquino.officeviewer.docx.Docx
 import dev.aquino.officeviewer.docx.WordContent
+import dev.aquino.officeviewer.pdf.liftMarks
+import dev.aquino.officeviewer.pdf.writeMarks
 import dev.aquino.officeviewer.xlsx.Workbook
 import dev.aquino.officeviewer.xlsx.XlsxReader
 import java.io.File
@@ -43,8 +46,19 @@ val modernPdfRenderer: Boolean =
 sealed interface OpenDocument : AutoCloseable {
     val unsaved: Boolean get() = false
 
-    class Pdf(val pdf: PdfDocument) : OpenDocument {
-        override fun close() = pdf.close()
+    /** [base] es el archivo sin nuestras marcas, si las traía; entonces es lo que muestra [pdf]. */
+    class Pdf(
+        val pdf: PdfDocument,
+        val source: Uri,
+        val password: String?,
+        val base: File?,
+        val marks: PdfMarks,
+    ) : OpenDocument {
+        override val unsaved get() = marks.unsaved
+        override fun close() {
+            pdf.close()
+            base?.delete()
+        }
     }
 
     class Word(val session: WordSession) : OpenDocument {
@@ -76,6 +90,15 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     )
     private val store = RecentsStore(application)
     private var loadJob: Job? = null
+
+    init {
+        // Restos de documentos que quedaron si Android cerró la app con uno abierto.
+        viewModelScope.launch(Dispatchers.IO) {
+            val yesterday = System.currentTimeMillis() - 24 * 60 * 60 * 1000
+            application.cacheDir.listFiles { file -> file.isFile && file.lastModified() < yesterday }
+                ?.forEach { it.delete() }
+        }
+    }
 
     var recents by mutableStateOf(store.load())
         private set
@@ -110,7 +133,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                 val name = displayName(uri)
                 val type = typeOf(uri, name)
                 val document = when (type) {
-                    DocumentType.PDF -> OpenDocument.Pdf(loader.openDocument(uri, password))
+                    DocumentType.PDF -> openPdf(uri, password)
                     DocumentType.WORD -> OpenDocument.Word(WordSession(readFile(uri) { WordContent(Docx.read(it)) }))
                     DocumentType.EXCEL -> OpenDocument.Excel(readFile(uri) { XlsxReader.read(it) })
                 }
@@ -142,32 +165,88 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private suspend fun openPdf(uri: Uri, password: String?): OpenDocument.Pdf {
+        val base = withContext(Dispatchers.IO) { File.createTempFile("base", ".pdf", getApplication<Application>().cacheDir) }
+        var opened = false
+        try {
+            val marks = try {
+                readFile(uri) { liftMarks(it, password, base) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Se podrá leer igual, con las marcas fijas; si falta la contraseña, lo dirá el visor.
+                Log.w("ViewerViewModel", "No se pudieron recuperar las marcas", e)
+                null
+            }
+            val pdf = loader.openDocument(if (marks == null) uri else base.toUri(), password)
+            opened = marks != null
+            return OpenDocument.Pdf(pdf, uri, password, base.takeIf { opened }, PdfMarks(marks.orEmpty()))
+        } finally {
+            if (!opened) base.delete()
+        }
+    }
+
     fun close() = unlessUnsaved {
         loadJob?.cancel()
         replaceState(ViewerState.Empty)
     }
 
-    /** Guarda el documento editado en [uri], que nunca es el original, y sigue sobre esa copia. */
-    fun saveWord(document: OpenDocument.Word, uri: Uri) {
-        val session = document.session
+    fun saveWord(document: OpenDocument.Word, uri: Uri) =
+        saveCopy(document, document.session, DocumentType.WORD, uri) { file ->
+            val (bytes, body) = document.session.write()
+            file.writeBytes(bytes);
+            { document.session.onSaved(body) }
+        }
+
+    fun savePdf(document: OpenDocument.Pdf, uri: Uri) {
+        // Se vuelve a leer en cada guardado, así que no puede machacarse.
+        if (document.base == null && uri == document.source) return toast(R.string.save_over_original)
+        val marks = document.marks.marks
+        saveCopy(document, document.marks, DocumentType.PDF, uri) { file ->
+            readFile(document.base?.toUri() ?: document.source) { writeMarks(it, document.password, marks, file) }
+            loader.openDocument(file.toUri(), document.password).use {
+                if (it.pageCount != document.pdf.pageCount) throw IOException("La copia no se abre bien")
+            };
+            { document.marks.onSaved(marks) }
+        }
+    }
+
+    /**
+     * Guarda en [uri], que nunca es el original, y sigue sobre esa copia. [write] prepara el archivo
+     * fuera del hilo principal y devuelve lo que hay que hacer cuando ya está entregado.
+     */
+    private fun saveCopy(
+        document: OpenDocument,
+        session: CopySession,
+        type: DocumentType,
+        uri: Uri,
+        write: suspend (File) -> (() -> Unit),
+    ) {
         if (session.saving) return
         session.saving = true
         viewModelScope.launch {
             try {
-                val (bytes, body) = withContext(Dispatchers.Default) { session.write() }
-                withContext(Dispatchers.IO) {
-                    val output = getApplication<Application>().contentResolver.openOutputStream(uri, "wt")
-                        ?: throw IOException("No se puede escribir")
-                    output.use { it.write(bytes) }
+                val onSaved = withContext(Dispatchers.IO) {
+                    val application = getApplication<Application>()
+                    val ready = File.createTempFile("copy", null, application.cacheDir)
+                    try {
+                        write(ready).also {
+                            val output = application.contentResolver.openOutputStream(uri, "wt")
+                                ?: throw IOException("No se puede escribir")
+                            output.use { target -> ready.inputStream().use { it.copyTo(target) } }
+                        }
+                    } finally {
+                        ready.delete()
+                    }
                 }
-                session.onSaved(body)
+                onSaved()
                 session.copy = uri
                 toast(R.string.saved)
                 if ((state as? ViewerState.Ready)?.document === document) {
                     val name = displayName(uri)
                     replaceState(ViewerState.Ready(document, uri, name))
                     val key = uri.toString()
-                    if (store.keepAccess(key)) updateRecents(recents.withOpened(key, name, DocumentType.WORD))
+                    if (store.keepAccess(key)) updateRecents(recents.withOpened(key, name, type))
                 }
             } catch (e: CancellationException) {
                 throw e

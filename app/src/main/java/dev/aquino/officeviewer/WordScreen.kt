@@ -145,7 +145,7 @@ fun WordScreen(
     val suffix = stringResource(R.string.save_copy_suffix)
     val save = {
         val copy = session.copy
-        if (copy != null) onSave(copy) else chooseCopy.launch("${name.removeSuffix(".docx").removeSuffix(" $suffix")} $suffix.docx")
+        if (copy != null) onSave(copy) else chooseCopy.launch(copyName(name, suffix, DocumentType.WORD.extension))
     }
     val initial = remember { lastPosition()?.takeIf { it.page < content.items.size } }
     val list = rememberLazyListState(initial?.page ?: 0, initial?.y?.toInt() ?: 0)
@@ -283,13 +283,6 @@ private class Look(
 private fun Selectable(enabled: Boolean, content: @Composable () -> Unit) {
     // Al editar, tocar debe poner el cursor y no seleccionar para copiar.
     if (enabled) SelectionContainer(content = content) else content()
-}
-
-@Composable
-private fun SaveButton(session: WordSession, onClick: () -> Unit) {
-    TextButton(onClick = onClick, enabled = session.unsaved && !session.saving) {
-        Text(stringResource(if (session.copy == null) R.string.save_copy else R.string.save))
-    }
 }
 
 @Composable

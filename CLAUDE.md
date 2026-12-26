@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Estado
 
-App en un solo módulo `:app` que abre PDF, Word (.docx) y Excel (.xlsx) con SAF o desde otra app (`ACTION_VIEW`), con recientes, última posición y búsqueda. En Word hay edición básica que guarda en una copia. Se actualiza desde los releases de `LuchitoAE/office-viewer` (público). `PLAN.md` recoge el alcance, la comparativa de motores, el roadmap y los límites conocidos.
+App en un solo módulo `:app` que abre PDF, Word (.docx) y Excel (.xlsx) con SAF o desde otra app (`ACTION_VIEW`), con recientes, última posición y búsqueda. En Word hay edición básica y en PDF, anotaciones; ambas guardan en una copia. Se actualiza desde los releases de `LuchitoAE/office-viewer` (público). `PLAN.md` recoge el alcance, la comparativa de motores, el roadmap y los límites conocidos.
 
 ## Comandos
 
@@ -33,6 +33,10 @@ La clave de firma está en `~/.config/office-viewer/`, fuera del repo; se firma 
 
 **PDF** (`PdfScreen`): `PdfViewer` de `androidx.pdf`, cuya API Compose es experimental. `modernPdfRenderer` separa sus dos motores. Por debajo de Android 11 + extensión 13 de S no hay búsqueda ni contraseñas, y las peticiones deben ir de una en una (`limitedParallelism(1)`) o las páginas salen deformadas.
 
+**Anotaciones en PDF**: las de `androidx.pdf` exigen la extensión 18 de S, que ni el emulador con Android 16 tiene; por eso son propias y valen para todos. `PdfMarks` guarda las marcas en coordenadas de la página tal como se ve; `MarkLayer` (`PdfMarkUi`) las dibuja encima del visor y, al anotar, captura los gestos (un dedo marca, dos mueven). Al resaltar se ajusta al texto con `getSelectionBounds`; sin motor moderno o sin texto (escaneos) pone una franja recta. `writeMarks` (`pdf/`, PdfBox-Android, solo para esto) las añade como anotaciones estándar en un guardado incremental que conserva los bytes originales, salvo que el índice venga roto (`hasIndex`): entonces reescribe el archivo, o se perderían fuentes o marcas. Las nuestras llevan la clave `OfficeViewerMark`: al reabrir, `liftMarks` las saca a un PDF temporal (`base`) para que se puedan borrar.
+
+**Guardar copias**: `CopySession` y `saveCopy` son comunes a Word y PDF.
+
 **Word**: `docx/` está adaptado de [OAF](https://github.com/PremPoddar/OAF) (Apache 2.0): conservar la cabecera de atribución y anotar en ella los cambios. Los que no la llevan (`WordContent`, `VerifiedCopy`) son propios. Se adapta al ancho de la pantalla; no hay páginas. `DocBody` es inmutable y lo que no se modela viaja como XML original en cada `Run`, para no perderlo al guardar.
 
 **Edición de Word** (`WordSession`): un párrafo a la vez, en un campo cuyo texto empieza por un carácter invisible (`MARK`); que desaparezca es la única señal fiable de "retroceso al principio". El teclado puede avisar tarde desde el campo anterior, así que todo cambio lleva `inputKey` y se ignora si no coincide: sin eso se duplica o borra texto. Los párrafos con objetos no se editan (`canEdit`). `verifiedCopy` relee lo escrito antes de entregarlo.
@@ -47,7 +51,7 @@ AGP 9 trae Kotlin integrado: no aplicar `org.jetbrains.kotlin.android`. El `clas
 
 ## Probar
 
-Probar los cambios de pantalla en los dos emuladores: `android9` ha destapado fallos que no salen en Android 16. Medir la fluidez en release, porque debug va unas cuatro veces más lento. Para los lectores, el corpus de `test-data/` de Apache POI (`document`, `spreadsheet`) trae cientos de archivos difíciles; los que se rechazan deben ser solo los corruptos, cifrados o con DOCTYPE.
+Probar los cambios de pantalla en los dos emuladores: `android9` ha destapado fallos que no salen en Android 16. Medir la fluidez en release, porque debug va unas cuatro veces más lento. Para los lectores, el corpus de `test-data/` de Apache POI (`document`, `spreadsheet`) trae cientos de archivos difíciles; los que se rechazan deben ser solo los corruptos, cifrados o con DOCTYPE. Para guardar PDF, `test/pdfs` de pdf.js: contrastar las copias con otro motor (`pypdfium2`), no solo con PdfBox.
 
 ## Qué es
 
@@ -55,7 +59,7 @@ App Android nativa para ver documentos de oficina, offline y de uso personal, di
 
 ## Siguiente
 
-Por orden de utilidad: anotaciones en PDF (`androidx.pdf` ya las incluye), más edición de Word, edición de celdas en Excel y PPTX. La arquitectura multi-módulo con `DocumentHandler`, Hilt y Room de `PLAN.md` §7 no se ha aplicado: con un módulo y tres formatos no hace falta.
+Por orden de utilidad: más edición de Word, edición de celdas en Excel y PPTX. La arquitectura multi-módulo con `DocumentHandler`, Hilt y Room de `PLAN.md` §7 no se ha aplicado: con un módulo y tres formatos no hace falta.
 
 ## Restricciones
 
