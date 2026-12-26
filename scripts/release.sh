@@ -3,6 +3,7 @@
 # Uso: scripts/release.sh "Notas que verá el usuario al actualizar"
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export PATH="$JAVA_HOME/bin:$PATH" # apksigner busca java en el PATH
 
 notes=${1:?Faltan las notas de la versión}
 version=$(sed -nE 's/^val appVersion = .*getOrElse\("([0-9.]+)"\)$/\1/p' app/build.gradle.kts)
