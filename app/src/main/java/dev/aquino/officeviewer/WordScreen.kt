@@ -6,9 +6,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -49,15 +46,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -98,7 +90,6 @@ import kotlinx.coroutines.withContext
 
 /** Tamaño en pantalla del texto normal del documento, sea cual sea su tamaño en papel. */
 private const val BODY_SP = 16f
-private const val MIN_CONTRAST = 4.5f
 private val PAGE_MARGIN = 20.dp
 private val MIN_COLUMN = 60.dp
 
@@ -176,7 +167,7 @@ fun WordScreen(
     ) { padding ->
         BoxWithConstraints(
             Modifier.padding(padding).consumeWindowInsets(padding).imePadding().fillMaxSize()
-                .pinchZoom { zoom = (zoom * it).coerceIn(0.6f, 3f) },
+                .pinchZoom { change, _ -> zoom = (zoom * change).coerceIn(0.6f, 3f) },
         ) {
             val look = Look(
                 content = content,
@@ -216,21 +207,6 @@ fun WordScreen(
     }
 }
 
-/** Pellizcar cambia el tamaño del texto; con un dedo se sigue desplazando la lista. */
-private fun Modifier.pinchZoom(onZoom: (Float) -> Unit) = pointerInput(Unit) {
-    awaitEachGesture {
-        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        do {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            if (event.changes.count { it.pressed } > 1) {
-                val change = event.calculateZoom()
-                if (change != 1f) onZoom(change)
-                event.changes.forEach { it.consume() }
-            }
-        } while (event.changes.any { it.pressed })
-    }
-}
-
 private class Look(
     val content: WordContent,
     /** De puntos del documento a sp. */
@@ -259,7 +235,7 @@ private fun ParagraphView(para: Para, look: Look, width: Dp, previous: Para? = n
 
     val sizes = para.runs.filter { !it.isObject }.map { styles.effective(para, it).size ?: look.content.baseSize }
     val style = TextStyle(
-        color = readable(null, background, look),
+        color = readable(null, background, look.text),
         fontSize = ((sizes.maxOrNull() ?: look.content.baseSize) * look.scale).sp,
         lineHeight = (1.2f * (layout.lineMultiple ?: 1f).coerceIn(1f, 3f)).em,
         textAlign = when (styles.align(para)) {
@@ -432,7 +408,7 @@ private fun spanStyle(run: RunStyle, look: Look, background: Color, isLink: Bool
     )
     val size = (run.size ?: look.content.baseSize) * look.scale
     return SpanStyle(
-        color = if (isLink) look.link else readable(run.color?.let(::rgb), highlight ?: background, look),
+        color = if (isLink) look.link else readable(run.color?.let(::rgb), highlight ?: background, look.text),
         fontSize = (if (run.vert != null) size * 0.7f else size).sp,
         fontWeight = if (run.bold == true) FontWeight.Bold else null,
         fontStyle = if (run.italic == true) FontStyle.Italic else null,
@@ -445,28 +421,6 @@ private fun spanStyle(run: RunStyle, look: Look, background: Color, isLink: Bool
         background = highlight ?: Color.Unspecified,
         textDecoration = if (decorations.isEmpty()) null else TextDecoration.combine(decorations),
     )
-}
-
-private fun rgb(value: Int) = Color(0xFF000000.toInt() or value)
-
-/** El color del documento, aclarado u oscurecido lo justo para que se lea sobre [background]. */
-private fun readable(wanted: Color?, background: Color, look: Look): Color {
-    val plain = when {
-        contrast(look.text, background) >= MIN_CONTRAST -> look.text
-        background.luminance() > 0.18f -> Color.Black
-        else -> Color.White
-    }
-    if (wanted == null) return plain
-    // Negro o gris ilegible: el color normal. Los demás conservan su tono.
-    val channels = listOf(wanted.red, wanted.green, wanted.blue)
-    if (channels.max() - channels.min() < 0.1f && contrast(wanted, background) < MIN_CONTRAST) return plain
-    return (0..10).map { lerp(wanted, plain, it / 10f) }.first { it == plain || contrast(it, background) >= MIN_CONTRAST }
-}
-
-private fun contrast(a: Color, b: Color): Float {
-    val light = maxOf(a.luminance(), b.luminance())
-    val dark = minOf(a.luminance(), b.luminance())
-    return (light + 0.05f) / (dark + 0.05f)
 }
 
 private fun fontFamily(name: String?): FontFamily? = when {

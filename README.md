@@ -1,10 +1,11 @@
 # Office Viewer
 
-App Android nativa para leer documentos en el teléfono, sin anuncios ni nube. Abre PDF y Word (.docx).
+App Android nativa para leer documentos en el teléfono, sin anuncios ni nube. Abre PDF, Word (.docx) y Excel (.xlsx).
 
 - Recientes y última posición de lectura
 - Búsqueda de texto
 - Word adaptado al ancho de la pantalla: estilos, listas, tablas, imágenes y enlaces; pellizca para cambiar el tamaño
+- Excel con sus formatos, filas y columnas inmovilizadas y celdas combinadas; toca una celda para ver su contenido y su fórmula
 - En PDF, la búsqueda y las contraseñas requieren Android 11 o superior, según las actualizaciones del sistema
 - Tema claro y oscuro
 - Se actualiza desde los releases de este repositorio; es lo único para lo que usa internet

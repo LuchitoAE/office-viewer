@@ -17,9 +17,12 @@ import androidx.pdf.PdfPasswordException
 import androidx.pdf.SandboxedPdfLoader
 import dev.aquino.officeviewer.docx.Docx
 import dev.aquino.officeviewer.docx.WordContent
+import dev.aquino.officeviewer.xlsx.Workbook
+import dev.aquino.officeviewer.xlsx.XlsxReader
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +45,10 @@ sealed interface OpenDocument : AutoCloseable {
     }
 
     class Word(val content: WordContent) : OpenDocument {
+        override fun close() = Unit
+    }
+
+    class Excel(val workbook: Workbook) : OpenDocument {
         override fun close() = Unit
     }
 }
@@ -81,7 +88,8 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                 val type = typeOf(uri, name)
                 val document = when (type) {
                     DocumentType.PDF -> OpenDocument.Pdf(loader.openDocument(uri, password))
-                    DocumentType.WORD -> OpenDocument.Word(readWord(uri))
+                    DocumentType.WORD -> OpenDocument.Word(readFile(uri) { WordContent(Docx.read(it)) })
+                    DocumentType.EXCEL -> OpenDocument.Excel(readFile(uri) { XlsxReader.read(it) })
                 }
                 replaceState(ViewerState.Ready(document, uri, name))
                 val key = uri.toString()
@@ -144,19 +152,42 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     private suspend fun typeOf(uri: Uri, name: String): DocumentType = withContext(Dispatchers.IO) {
         val mime = getApplication<Application>().contentResolver.getType(uri)
         DocumentType.entries.find { it.mime == mime }
-            ?: if (name.endsWith(".docx", ignoreCase = true)) DocumentType.WORD else DocumentType.PDF
+            ?: DocumentType.entries.find { name.endsWith(it.extension, ignoreCase = true) }
+            ?: sniffType(uri)
     }
 
-    private suspend fun readWord(uri: Uri): WordContent = withContext(Dispatchers.IO) {
+    /** Algunas apps entregan el archivo sin tipo ni nombre: se mira el contenido. */
+    private fun sniffType(uri: Uri): DocumentType {
+        val input = getApplication<Application>().contentResolver.openInputStream(uri) ?: return DocumentType.PDF
+        return input.buffered().use { source ->
+            source.mark(OLE_SIGNATURE.size)
+            if (source.readNBytesCompat(OLE_SIGNATURE.size).contentEquals(OLE_SIGNATURE)) {
+                throw UnsupportedFileException(R.string.office_protected)
+            }
+            source.reset()
+            // Lo que no es un ZIP no tiene entradas.
+            val parts = ZipInputStream(source)
+            generateSequence { parts.nextEntry }.firstNotNullOfOrNull {
+                when (it.name.substringBefore('/')) {
+                    "word" -> DocumentType.WORD
+                    "xl" -> DocumentType.EXCEL
+                    else -> null
+                }
+            } ?: DocumentType.PDF
+        }
+    }
+
+    /** Los formatos de Office son ZIP y hacen falta en un archivo local para leer sus partes. */
+    private suspend fun <T> readFile(uri: Uri, read: (File) -> T): T = withContext(Dispatchers.IO) {
         val application = getApplication<Application>()
-        val copy = File.createTempFile("word", null, application.cacheDir)
+        val copy = File.createTempFile("office", null, application.cacheDir)
         try {
             val input = application.contentResolver.openInputStream(uri) ?: throw IOException("Sin contenido")
             input.use { source -> copy.outputStream().use { source.copyTo(it) } }
-            // Los .docx con contraseña y los .doc antiguos no son ZIP sino contenedores OLE.
+            // Los archivos con contraseña y los antiguos (.doc, .xls) no son ZIP sino contenedores OLE.
             val start = copy.inputStream().use { it.readNBytesCompat(OLE_SIGNATURE.size) }
-            if (start.contentEquals(OLE_SIGNATURE)) throw UnsupportedFileException(R.string.word_protected)
-            WordContent(Docx.read(copy))
+            if (start.contentEquals(OLE_SIGNATURE)) throw UnsupportedFileException(R.string.office_protected)
+            read(copy)
         } finally {
             copy.delete()
         }

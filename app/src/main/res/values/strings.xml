@@ -14,9 +14,11 @@
     <string name="recent_pdf">PDF</string>
     <string name="recent_pdf_page">PDF · Página %1$d</string>
     <string name="recent_word">Word</string>
+    <string name="recent_excel">Excel</string>
+    <string name="sheet_description">Hoja %1$s</string>
     <string name="unnamed">Documento</string>
     <string name="too_large">El documento es demasiado grande o complejo para este teléfono.</string>
-    <string name="word_protected">Este documento de Word tiene contraseña o es del formato antiguo (.doc), y todavía no se puede abrir.</string>
+    <string name="office_protected">Este documento tiene contraseña o es de un formato antiguo de Office (.doc, .xls), y todavía no se puede abrir.</string>
     <string name="word_picture">Imagen</string>
     <string name="word_picture_unsupported">Imagen en un formato no compatible</string>
     <string name="word_graphic_unsupported">Gráfico o diagrama: todavía no se puede mostrar</string>

@@ -71,6 +71,8 @@ fun ViewerApp(viewModel: ViewerViewModel, updates: UpdateViewModel) {
                         PdfScreen(document.pdf, state.name, lastPosition, savePosition, pickDocument)
                     is OpenDocument.Word ->
                         WordScreen(document.content, state.name, lastPosition, savePosition, pickDocument)
+                    is OpenDocument.Excel ->
+                        SheetScreen(document.workbook, state.name, lastPosition, savePosition, pickDocument)
                 }
             }
         } else {
@@ -171,6 +173,7 @@ private fun RecentRow(recent: Recent, onOpen: () -> Unit, onForget: () -> Unit) 
                         ?.let { stringResource(R.string.recent_pdf_page, it.page + 1) }
                         ?: stringResource(R.string.recent_pdf)
                     DocumentType.WORD -> stringResource(R.string.recent_word)
+                    DocumentType.EXCEL -> stringResource(R.string.recent_excel)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

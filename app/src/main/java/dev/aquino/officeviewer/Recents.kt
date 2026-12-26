@@ -10,12 +10,14 @@ import org.json.JSONObject
 /**
  * Dónde se quedó la lectura. En PDF, el punto que estaba en el centro de la pantalla: página (desde
  * 0) y coordenadas en ella. En Word, el primer elemento visible y, en [y], los píxeles ya pasados.
+ * En Excel, la hoja y el desplazamiento en píxeles de Excel.
  */
 data class ReadingPosition(val page: Int, val x: Float, val y: Float)
 
-enum class DocumentType(val mime: String) {
-    PDF("application/pdf"),
-    WORD("application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+enum class DocumentType(val mime: String, val extension: String) {
+    PDF("application/pdf", ".pdf"),
+    WORD("application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"),
+    EXCEL("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"),
 }
 
 data class Recent(
