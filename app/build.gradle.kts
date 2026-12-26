@@ -6,7 +6,7 @@ plugins {
 }
 
 // Única fuente de la versión. Se puede forzar con -PappVersion=0.0.1 para probar el actualizador.
-val appVersion = providers.gradleProperty("appVersion").getOrElse("0.1.0")
+val appVersion = providers.gradleProperty("appVersion").getOrElse("0.2.0")
 
 // La clave de firma vive fuera del repo; sin ella, el APK de release sale sin firmar.
 val keystore = File(System.getProperty("user.home"), ".config/office-viewer/keystore.properties")
@@ -63,5 +63,6 @@ dependencies {
     implementation(libs.pdf.document.service)
 
     testImplementation(libs.junit)
+    testImplementation(libs.truth)
     testImplementation(libs.json) // org.json real: el de android.jar es un stub
 }

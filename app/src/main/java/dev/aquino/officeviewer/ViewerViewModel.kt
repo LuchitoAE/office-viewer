@@ -15,11 +15,18 @@ import androidx.lifecycle.viewModelScope
 import androidx.pdf.PdfDocument
 import androidx.pdf.PdfPasswordException
 import androidx.pdf.SandboxedPdfLoader
+import dev.aquino.officeviewer.docx.Docx
+import dev.aquino.officeviewer.docx.WordContent
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private val OLE_SIGNATURE = byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte())
 
 /**
  * Con Android 11 y la extensión 13 de S, o superior, `androidx.pdf` usa el motor moderno, que
@@ -29,11 +36,23 @@ val modernPdfRenderer: Boolean =
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
         SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13
 
+sealed interface OpenDocument : AutoCloseable {
+    class Pdf(val pdf: PdfDocument) : OpenDocument {
+        override fun close() = pdf.close()
+    }
+
+    class Word(val content: WordContent) : OpenDocument {
+        override fun close() = Unit
+    }
+}
+
+private class UnsupportedFileException(@param:StringRes val reason: Int) : Exception()
+
 sealed interface ViewerState {
     data object Empty : ViewerState
     data object Loading : ViewerState
     data class NeedsPassword(val uri: Uri, val wrongPassword: Boolean) : ViewerState
-    data class Ready(val document: PdfDocument, val uri: Uri, val name: String) : ViewerState
+    data class Ready(val document: OpenDocument, val uri: Uri, val name: String) : ViewerState
     data class Failed(@param:StringRes val message: Int) : ViewerState
 }
 
@@ -59,10 +78,14 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         loadJob = viewModelScope.launch {
             try {
                 val name = displayName(uri)
-                val document = loader.openDocument(uri, password)
+                val type = typeOf(uri, name)
+                val document = when (type) {
+                    DocumentType.PDF -> OpenDocument.Pdf(loader.openDocument(uri, password))
+                    DocumentType.WORD -> OpenDocument.Word(readWord(uri))
+                }
                 replaceState(ViewerState.Ready(document, uri, name))
                 val key = uri.toString()
-                if (store.keepAccess(key)) updateRecents(recents.withOpened(key, name))
+                if (store.keepAccess(key)) updateRecents(recents.withOpened(key, name, type))
             } catch (e: CancellationException) {
                 throw e
             } catch (_: PdfPasswordException) {
@@ -74,10 +97,16 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                         ViewerState.Failed(R.string.password_unsupported)
                     },
                 )
+            } catch (e: UnsupportedFileException) {
+                replaceState(ViewerState.Failed(e.reason))
             } catch (e: Exception) {
                 // El proveedor de archivos y el servicio PDF pueden fallar con tipos muy distintos.
-                Log.w("ViewerViewModel", "No se pudo abrir el PDF", e)
+                Log.w("ViewerViewModel", "No se pudo abrir el documento", e)
                 replaceState(ViewerState.Failed(R.string.open_error))
+            } catch (e: VirtualMachineError) {
+                // Sin memoria, o XML con un anidamiento extremo.
+                Log.w("ViewerViewModel", "Documento demasiado grande o complejo", e)
+                replaceState(ViewerState.Failed(R.string.too_large))
             }
         }
     }
@@ -112,10 +141,37 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         (previous as? ViewerState.Ready)?.document?.close()
     }
 
+    private suspend fun typeOf(uri: Uri, name: String): DocumentType = withContext(Dispatchers.IO) {
+        val mime = getApplication<Application>().contentResolver.getType(uri)
+        DocumentType.entries.find { it.mime == mime }
+            ?: if (name.endsWith(".docx", ignoreCase = true)) DocumentType.WORD else DocumentType.PDF
+    }
+
+    private suspend fun readWord(uri: Uri): WordContent = withContext(Dispatchers.IO) {
+        val application = getApplication<Application>()
+        val copy = File.createTempFile("word", null, application.cacheDir)
+        try {
+            val input = application.contentResolver.openInputStream(uri) ?: throw IOException("Sin contenido")
+            input.use { source -> copy.outputStream().use { source.copyTo(it) } }
+            // Los .docx con contraseña y los .doc antiguos no son ZIP sino contenedores OLE.
+            val start = copy.inputStream().use { it.readNBytesCompat(OLE_SIGNATURE.size) }
+            if (start.contentEquals(OLE_SIGNATURE)) throw UnsupportedFileException(R.string.word_protected)
+            WordContent(Docx.read(copy))
+        } finally {
+            copy.delete()
+        }
+    }
+
+    private fun InputStream.readNBytesCompat(count: Int): ByteArray {
+        val bytes = ByteArray(count)
+        val read = read(bytes)
+        return bytes.copyOf(read.coerceAtLeast(0))
+    }
+
     private suspend fun displayName(uri: Uri): String = withContext(Dispatchers.IO) {
         getApplication<Application>().contentResolver
             .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null }
-            ?: "PDF"
+            ?: getApplication<Application>().getString(R.string.unnamed)
     }
 }

@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">Office Viewer</string>
-    <string name="open_pdf">Abrir PDF</string>
+    <string name="open_document">Abrir documento</string>
     <string name="open_other">Abrir otro</string>
     <string name="home_hint">Tus documentos se leen en el teléfono, sin conexión.</string>
     <string name="password_title">PDF protegido</string>
@@ -11,7 +11,15 @@
     <string name="cancel">Cancelar</string>
     <string name="open_error">No se pudo abrir el documento.</string>
     <string name="recents">Recientes</string>
-    <string name="page_number">Página %1$d</string>
+    <string name="recent_pdf">PDF</string>
+    <string name="recent_pdf_page">PDF · Página %1$d</string>
+    <string name="recent_word">Word</string>
+    <string name="unnamed">Documento</string>
+    <string name="too_large">El documento es demasiado grande o complejo para este teléfono.</string>
+    <string name="word_protected">Este documento de Word tiene contraseña o es del formato antiguo (.doc), y todavía no se puede abrir.</string>
+    <string name="word_picture">Imagen</string>
+    <string name="word_picture_unsupported">Imagen en un formato no compatible</string>
+    <string name="word_graphic_unsupported">Gráfico o diagrama: todavía no se puede mostrar</string>
     <string name="forget">Quitar %1$s de recientes</string>
     <string name="search">Buscar</string>
     <string name="search_close">Cerrar búsqueda</string>
@@ -22,7 +30,7 @@
     <string name="update_none">Versión %1$s · Ya tienes la última</string>
     <string name="update_failed">No se pudo actualizar · Reintentar</string>
     <string name="update_downloading">Descargando actualización: %1$d %%</string>
-    <string name="update_installing">Instalando actualización…</string>
+    <string name="update_installing">Confirma la instalación · Toca para reintentar</string>
     <string name="update_title">Versión %1$s disponible</string>
     <string name="update_install">Actualizar</string>
     <string name="update_later">Ahora no</string>

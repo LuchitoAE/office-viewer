@@ -7,17 +7,30 @@ import androidx.core.net.toUri
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Punto del PDF que quedó en el centro de la pantalla: página (desde 0) y coordenadas en ella. */
+/**
+ * Dónde se quedó la lectura. En PDF, el punto que estaba en el centro de la pantalla: página (desde
+ * 0) y coordenadas en ella. En Word, el primer elemento visible y, en [y], los píxeles ya pasados.
+ */
 data class ReadingPosition(val page: Int, val x: Float, val y: Float)
 
-data class Recent(val uri: String, val name: String, val position: ReadingPosition? = null)
+enum class DocumentType(val mime: String) {
+    PDF("application/pdf"),
+    WORD("application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+}
+
+data class Recent(
+    val uri: String,
+    val name: String,
+    val position: ReadingPosition? = null,
+    val type: DocumentType = DocumentType.PDF,
+)
 
 private const val MAX_RECENTS = 30
 
 /** Pone el documento el primero conservando su posición de lectura. */
-fun List<Recent>.withOpened(uri: String, name: String): List<Recent> {
+fun List<Recent>.withOpened(uri: String, name: String, type: DocumentType): List<Recent> {
     val position = find { it.uri == uri }?.position
-    return (listOf(Recent(uri, name, position)) + filter { it.uri != uri }).take(MAX_RECENTS)
+    return (listOf(Recent(uri, name, position, type)) + filter { it.uri != uri }).take(MAX_RECENTS)
 }
 
 fun List<Recent>.withPosition(uri: String, position: ReadingPosition): List<Recent> =
@@ -25,7 +38,7 @@ fun List<Recent>.withPosition(uri: String, position: ReadingPosition): List<Rece
 
 fun List<Recent>.toJson(): String = JSONArray(
     map { recent ->
-        JSONObject().put("uri", recent.uri).put("name", recent.name).apply {
+        JSONObject().put("uri", recent.uri).put("name", recent.name).put("type", recent.type.name).apply {
             recent.position?.let {
                 put("page", it.page).put("x", it.x.toDouble()).put("y", it.y.toDouble())
             }
@@ -47,6 +60,8 @@ fun recentsFromJson(json: String): List<Recent> {
                     item.getDouble("y").toFloat(),
                 )
             } else null,
+            // La v0.1.0 solo abría PDF y no guardaba el tipo.
+            type = DocumentType.valueOf(item.optString("type", DocumentType.PDF.name)),
         )
     }
 }

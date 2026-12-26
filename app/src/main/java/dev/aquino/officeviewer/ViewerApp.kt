@@ -56,7 +56,7 @@ fun ViewerApp(viewModel: ViewerViewModel, updates: UpdateViewModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { viewModel.open(it) }
     }
-    val pickPdf = { picker.launch(arrayOf("application/pdf")) }
+    val pickDocument = { picker.launch(DocumentType.entries.map { it.mime }.toTypedArray()) }
     val state = viewModel.state
 
     BackHandler(enabled = state != ViewerState.Empty) { viewModel.close() }
@@ -64,20 +64,21 @@ fun ViewerApp(viewModel: ViewerViewModel, updates: UpdateViewModel) {
     AppTheme {
         if (state is ViewerState.Ready) {
             key(state.document) {
-                PdfScreen(
-                    document = state.document,
-                    name = state.name,
-                    lastPosition = { viewModel.lastPosition(state.uri) },
-                    onPositionChange = { viewModel.savePosition(state.uri, it) },
-                    onOpenOther = pickPdf,
-                )
+                val lastPosition = { viewModel.lastPosition(state.uri) }
+                val savePosition = { position: ReadingPosition -> viewModel.savePosition(state.uri, position) }
+                when (val document = state.document) {
+                    is OpenDocument.Pdf ->
+                        PdfScreen(document.pdf, state.name, lastPosition, savePosition, pickDocument)
+                    is OpenDocument.Word ->
+                        WordScreen(document.content, state.name, lastPosition, savePosition, pickDocument)
+                }
             }
         } else {
             HomeScreen(
                 recents = viewModel.recents,
                 loading = state == ViewerState.Loading,
                 error = (state as? ViewerState.Failed)?.message,
-                onPick = pickPdf,
+                onPick = pickDocument,
                 onOpen = { viewModel.open(it.uri.toUri()) },
                 onForget = viewModel::forget,
                 updateFooter = { UpdateFooter(updates.state, onCheck = { updates.check() }) },
@@ -115,7 +116,7 @@ private fun HomeScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Button(onClick = onPick, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.open_pdf))
+                    Text(stringResource(R.string.open_document))
                 }
                 updateFooter()
             }
@@ -164,13 +165,16 @@ private fun RecentRow(recent: Recent, onOpen: () -> Unit, onForget: () -> Unit) 
     ) {
         Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
             Text(recent.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            recent.position?.let {
-                Text(
-                    stringResource(R.string.page_number, it.page + 1),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                text = when (recent.type) {
+                    DocumentType.PDF -> recent.position
+                        ?.let { stringResource(R.string.recent_pdf_page, it.page + 1) }
+                        ?: stringResource(R.string.recent_pdf)
+                    DocumentType.WORD -> stringResource(R.string.recent_word)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         IconButton(onClick = onForget) {
             Icon(painterResource(R.drawable.ic_close), stringResource(R.string.forget, recent.name))

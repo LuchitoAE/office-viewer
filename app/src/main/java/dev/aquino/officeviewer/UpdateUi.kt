@@ -12,8 +12,7 @@ import androidx.compose.ui.res.stringResource
 /** Línea bajo el botón principal: versión instalada y estado de la actualización. */
 @Composable
 fun UpdateFooter(state: UpdateState, onCheck: () -> Unit) {
-    val busy = state is UpdateState.Checking || state is UpdateState.Downloading ||
-        state is UpdateState.Installing
+    val busy = state is UpdateState.Checking || state is UpdateState.Downloading
     TextButton(onClick = onCheck, enabled = !busy) {
         Text(
             when (state) {
