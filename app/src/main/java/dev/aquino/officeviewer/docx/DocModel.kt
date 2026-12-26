@@ -1,5 +1,5 @@
 // Adaptado de OAF (https://github.com/PremPoddar/OAF, commit a840a5b), con licencia Apache 2.0:
-// ver assets/licenses/OAF-Apache-2.0.txt. Cambios: paquete.
+// ver assets/licenses/OAF-Apache-2.0.txt. Cambios: paquete; [Para.edit] tiene en cuenta el cursor.
 package dev.aquino.officeviewer.docx
 
 import org.w3c.dom.Element
@@ -101,12 +101,18 @@ data class Para(
         return false
     }
 
-    /** Applies a text field change: whatever differs between the current text and [new] is replaced. */
-    fun edit(new: String, typing: RunStyle? = null): Para {
+    /**
+     * Applies a text field change: whatever differs between the current text and [new] is replaced.
+     * [caret], in [new], tells which of two equal letters is the typed one ("e" before "es").
+     */
+    fun edit(new: String, typing: RunStyle? = null, caret: Int = 0): Para {
         val old = text
         if (old == new) return this
+        var kept = 0
+        while (kept < minOf(old.length, new.length - caret) && old[old.length - 1 - kept] == new[new.length - 1 - kept]) kept++
+        if (caret == 0) kept = 0
         var p = 0
-        while (p < old.length && p < new.length && old[p] == new[p]) p++
+        while (p < old.length - kept && p < new.length - kept && old[p] == new[p]) p++
         var s = 0
         while (s < old.length - p && s < new.length - p && old[old.length - 1 - s] == new[new.length - 1 - s]) s++
         val inserted = new.substring(p, new.length - s)

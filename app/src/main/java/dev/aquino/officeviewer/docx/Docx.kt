@@ -1,5 +1,5 @@
 // Adaptado de OAF (https://github.com/PremPoddar/OAF, commit a840a5b), con licencia Apache 2.0:
-// ver assets/licenses/OAF-Apache-2.0.txt. Cambios: paquete.
+// ver assets/licenses/OAF-Apache-2.0.txt. Cambios: paquete; al guardar se respetan las filas de tabla sin celdas legibles.
 package dev.aquino.officeviewer.docx
 
 import org.w3c.dom.Document
@@ -638,7 +638,9 @@ object Docx {
         fun trOf(c: Cell): Element? { var n = c.el?.parentNode; while (n is Element && n.localName != "tr") n = n.parentNode; return n as? Element }
         val known = t.rows.map { row -> row.firstNotNullOfOrNull(::trOf) }
         val oldRows = (0 until tbl.childNodes.length).map { tbl.childNodes.item(it) }.filterIsInstance<Element>().filter { it.localName == "tr" }
-        if (known.none { it == null } && oldRows == known) return t
+        // Las filas sin celdas legibles (p. ej. dentro de un control de contenido) no tienen a quién apuntar.
+        val readable = known.filterIndexed { i, _ -> t.rows[i].isNotEmpty() }
+        if (readable.none { it == null } && oldRows.filter { it.kid("tc") != null } == readable) return t
         val rows = t.rows.mapIndexed { i, row ->
             if (known[i] != null) return@mapIndexed row
             val like = (i - 1 downTo 0).firstNotNullOfOrNull { known[it] } ?: known.drop(i + 1).firstOrNull { it != null } ?: oldRows.firstOrNull()

@@ -1,5 +1,5 @@
 // Adaptado de OAF (https://github.com/PremPoddar/OAF, commit a840a5b), con licencia Apache 2.0:
-// ver assets/licenses/OAF-Apache-2.0.txt. Cambios: paquete.
+// ver assets/licenses/OAF-Apache-2.0.txt. Cambios: paquete; [change] recibe el cursor.
 package dev.aquino.officeviewer.docx
 
 /**
@@ -46,9 +46,9 @@ class DocEditor(start: DocBody) {
      * paragraphs. Returns where the caret belongs: the paragraph and offset after the last new line,
      * or null when it stays put.
      */
-    fun change(id: Long, text: String, typing: RunStyle? = null): Pair<Long, Int>? {
+    fun change(id: Long, text: String, typing: RunStyle? = null, caret: Int = 0): Pair<Long, Int>? {
         val para = body.find(id) ?: return null
-        val edited = para.edit(text, typing)
+        val edited = para.edit(text, typing, caret)
         if (!text.contains('\n')) {
             val wordEnd = text.length > para.length && text.getOrNull(text.length - 1)?.isWhitespace() == true
             commit(body.replace(id, listOf(edited)), typing = if (wordEnd) null else id)

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Estado
 
-Existe un visor PDF en un solo módulo `:app`: abrir con SAF o desde otra app (`ACTION_VIEW`), contraseña, recientes, última posición de lectura y búsqueda de texto. Se actualiza desde los releases de `LuchitoAE/office-viewer` (público). Aún no hay DOCX. `PLAN.md` recoge el alcance, la comparativa de motores y el roadmap.
+App en un solo módulo `:app` que abre PDF, Word (.docx) y Excel (.xlsx) con SAF o desde otra app (`ACTION_VIEW`), con recientes, última posición y búsqueda. En Word hay edición básica que guarda en una copia. Se actualiza desde los releases de `LuchitoAE/office-viewer` (público). `PLAN.md` recoge el alcance, la comparativa de motores, el roadmap y los límites conocidos.
 
 ## Comandos
 
@@ -23,34 +23,39 @@ emulator -avd officeviewer  # Android 16; `android9` es el mínimo soportado; es
 1. Subir `appVersion` en `app/build.gradle.kts` (única fuente; `versionCode` se calcula) y hacer commit en `main`.
 2. `scripts/release.sh "Notas"`: ejecuta tests y lint, firma, crea el tag, hace push y publica el release. Las notas se muestran en el diálogo de actualización.
 
-La clave de firma está en `~/.config/office-viewer/`, fuera del repo; se firma en local, no en CI. Sin ella no se puede actualizar la app instalada: no regenerarla nunca. Para probar el actualizador, instalar un release compilado con `-PappVersion=0.0.1`. El debug usa el sufijo `.debug` y no busca actualizaciones solo.
+La clave de firma está en `~/.config/office-viewer/`, fuera del repo; se firma en local, no en CI. Sin ella no se puede actualizar la app instalada: no regenerarla nunca. Para probar el actualizador, instalar un release compilado con `-PappVersion=0.0.1`; tras publicar, esperar más de un minuto, porque la API de GitHub se cachea. El debug usa el sufijo `.debug` y no busca actualizaciones solo.
 
-## Código actual
+## Código
 
-`UpdateViewModel` consulta el último release (automático una vez al día), descarga el APK, verifica el `digest` SHA-256 que da la API de GitHub y lo entrega a `PackageInstaller`.
+**Flujo.** `ViewerViewModel` es dueño del `OpenDocument` (`Pdf`, `Word`, `Excel`) y de un único `ViewerState`; todo cambio de estado pasa por `replaceState`, que cierra el documento anterior. `ViewerApp` elige la pantalla según el tipo. El tipo sale del MIME, luego de la extensión y, si faltan, del contenido (`sniffType`). Cerrar o abrir otro pasa por `unlessUnsaved`, que pide confirmación si hay cambios.
 
+**Añadir un formato**: entrada en `DocumentType`, MIME en el manifest, subclase de `OpenDocument`, su pantalla y las ramas `when` que señale el compilador.
 
-`ViewerViewModel` es dueño del `PdfDocument` y de un único `ViewerState`; todo cambio de estado pasa por `replaceState`, que cierra el documento anterior. `ViewerApp` pinta ese estado con `PdfViewer` de `androidx.pdf`, cuya API Compose es experimental.
+**PDF** (`PdfScreen`): `PdfViewer` de `androidx.pdf`, cuya API Compose es experimental. `modernPdfRenderer` separa sus dos motores. Por debajo de Android 11 + extensión 13 de S no hay búsqueda ni contraseñas, y las peticiones deben ir de una en una (`limitedParallelism(1)`) o las páginas salen deformadas.
 
-`modernPdfRenderer` separa los dos motores de `androidx.pdf`. Por debajo de Android 11 + extensión 13 de S no hay búsqueda ni contraseñas, y las peticiones deben ir de una en una (`limitedParallelism(1)`) o las páginas salen deformadas. Probar los cambios del visor también en `android9`.
+**Word**: `docx/` está adaptado de [OAF](https://github.com/PremPoddar/OAF) (Apache 2.0): conservar la cabecera de atribución y anotar en ella los cambios. Los que no la llevan (`WordContent`, `VerifiedCopy`) son propios. Se adapta al ancho de la pantalla; no hay páginas. `DocBody` es inmutable y lo que no se modela viaja como XML original en cada `Run`, para no perderlo al guardar.
 
-La posición de lectura es el punto del PDF en el centro de la pantalla, no la primera página visible, para que no se desplace al reabrir. Solo entran en recientes los archivos cuyo permiso se puede conservar (`takePersistableUriPermission`).
+**Edición de Word** (`WordSession`): un párrafo a la vez, en un campo cuyo texto empieza por un carácter invisible (`MARK`); que desaparezca es la única señal fiable de "retroceso al principio". El teclado puede avisar tarde desde el campo anterior, así que todo cambio lleva `inputKey` y se ignora si no coincide: sin eso se duplica o borra texto. Los párrafos con objetos no se editan (`canEdit`). `verifiedCopy` relee lo escrito antes de entregarlo.
+
+**Excel** (`xlsx/`, propio): muestra los valores que Excel dejó calculados, no recalcula fórmulas. Las hojas se leen con SAX por su tamaño. `NumberFormat` interpreta los códigos de formato. `SheetScreen` dibuja en un `Canvas` solo lo visible; las posiciones van en píxeles de Excel (96 ppp), independientes del zoom.
+
+**Posición de lectura**: en PDF es el punto en el centro de la pantalla, no la primera página visible, para que no se desplace al reabrir. Solo entran en recientes los archivos cuyo permiso se puede conservar (`takePersistableUriPermission`).
+
+**Actualizador**: `UpdateViewModel` consulta el último release (automático una vez al día), descarga el APK, verifica el `digest` SHA-256 que da la API de GitHub y lo entrega a `PackageInstaller`.
 
 AGP 9 trae Kotlin integrado: no aplicar `org.jetbrains.kotlin.android`. El `classpath` de `build.gradle.kts` iguala su versión a la del plugin de Compose.
 
+## Probar
+
+Probar los cambios de pantalla en los dos emuladores: `android9` ha destapado fallos que no salen en Android 16. Medir la fluidez en release, porque debug va unas cuatro veces más lento. Para los lectores, el corpus de `test-data/` de Apache POI (`document`, `spreadsheet`) trae cientos de archivos difíciles; los que se rechazan deben ser solo los corruptos, cifrados o con DOCTYPE.
+
 ## Qué es
 
-App Android nativa para ver documentos de oficina, offline y de uso personal, distribuida por GitHub Releases con actualizador propio. Orden de formatos: PDF, luego DOCX, después XLSX/PPTX. La edición llega más tarde, empezando por anotaciones en PDF.
+App Android nativa para ver documentos de oficina, offline y de uso personal, distribuida por GitHub Releases con actualizador propio. `minSdk 28` (lo exige `androidx.pdf`).
 
-## Arquitectura propuesta
+## Siguiente
 
-Stack: Kotlin 2.x, Jetpack Compose + Material 3, Hilt, Room, DataStore, Coroutines/Flow, WorkManager, OkHttp + kotlinx.serialization, Coil. `minSdk 28` (lo exige `androidx.pdf`), `targetSdk 36`.
-
-Aún sin aplicar salvo Compose. Multi-módulo previsto: `:app`, `:core:*` (model, document, data, designsystem, network, updater) y `:feature:*` (library, pdf, docx, settings).
-
-- **Motores como plugins**: `:core:document` define el contrato `DocumentHandler`, que declara los tipos que abre (`canHandle`) y sus capacidades (`VIEW`, `SEARCH`, `ANNOTATE`, `EDIT`). Añadir un formato es crear un módulo y registrarlo en DI. La UI se activa según capacidades, no según formato, para poder cambiar de motor (p. ej. a LibreOfficeKit) sin reescribir la app.
-- **PDF**: Jetpack PDF (`androidx.pdf`, beta), que ya incluye anotaciones y formularios. Sustituye al render propio de `PLAN.md`.
-- **DOCX**: parser OOXML (ZIP + XML) con render nativo, partiendo del lector de [OAF](https://github.com/PremPoddar/OAF) (Apache 2.0, conservar su atribución); se busca buena fidelidad en documentos comunes, no total.
+Por orden de utilidad: anotaciones en PDF (`androidx.pdf` ya las incluye), más edición de Word, edición de celdas en Excel y PPTX. La arquitectura multi-módulo con `DocumentHandler`, Hilt y Room de `PLAN.md` §7 no se ha aplicado: con un módulo y tres formatos no hace falta.
 
 ## Restricciones
 
@@ -63,4 +68,4 @@ Aún sin aplicar salvo Compose. Multi-módulo previsto: `:app`, `:core:*` (model
 
 ## Decisiones pendientes
 
-Consultar al usuario antes de asumirlas (`PLAN.md` §10): XLSX o PPTX después de DOCX, idiomas de la UI y licencia del código. El nombre "Office Viewer" y el `applicationId` `dev.aquino.officeviewer` son definitivos.
+Consultar al usuario antes de asumirlas (`PLAN.md` §10): idiomas de la UI y licencia del código propio. El nombre "Office Viewer" y el `applicationId` `dev.aquino.officeviewer` son definitivos.

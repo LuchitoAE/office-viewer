@@ -4,8 +4,23 @@ import org.w3c.dom.Element
 
 /** Un elemento de la lista que se muestra. Las tablas van fila a fila para no dibujarlas enteras. */
 sealed interface WordItem {
-    data class Paragraph(val para: Para) : WordItem
-    data class Row(val table: Block.T, val index: Int, val bordered: Boolean) : WordItem
+    /** Identifica el elemento aunque se edite. */
+    val key: Long
+
+    data class Paragraph(val para: Para) : WordItem {
+        override val key get() = para.id
+    }
+
+    data class Row(val table: Block.T, val index: Int, val bordered: Boolean, override val key: Long) : WordItem {
+        val tableKey: Long get() = keyOf(table, 0)
+    }
+
+    companion object {
+        /** Las filas sin párrafos no tienen identificador propio: se usa uno negativo por posición. */
+        fun keyOf(table: Block.T, row: Int): Long =
+            table.rows[row].firstNotNullOfOrNull { it.paras.firstOrNull() }?.id
+                ?: -(System.identityHashCode(table).toLong() * 100_000 + row + 1)
+    }
 }
 
 /** Una parte de un párrafo: texto (con su rango en [Para.text]) u objeto suelto. */
@@ -20,22 +35,24 @@ sealed interface Segment {
 data class WordMatch(val item: Int, val paraId: Long, val range: IntRange)
 
 /** Documento de Word listo para mostrar: lo costoso se calcula al abrirlo, fuera del hilo de UI. */
-class WordContent(val doc: DocxDoc) {
-    val items: List<WordItem> = doc.body.blocks.flatMap { block ->
+class WordContent(val doc: DocxDoc, private val body: DocBody = doc.body) {
+    val items: List<WordItem> = body.blocks.flatMap { block ->
         when (block) {
             is Block.P -> listOf(WordItem.Paragraph(block.para))
             is Block.T -> {
                 val bordered = DocLayout.bordered(block, doc.styles)
-                block.rows.indices.map { WordItem.Row(block, it, bordered) }
+                block.rows.indices.map { WordItem.Row(block, it, bordered, WordItem.keyOf(block, it)) }
             }
         }
     }
 
     /** Viñeta o número de cada párrafo de lista. */
-    val labels: Map<Long, String> = doc.numbering.labels(doc.body.paragraphs, doc.styles)
+    val labels: Map<Long, String> = doc.numbering.labels(body.paragraphs, doc.styles)
 
     /** Tamaño del texto normal en puntos; la pantalla lo usa como referencia de escala. */
     val baseSize: Float = doc.styles.paraRun(null).size ?: doc.styles.baseSize
+
+    fun find(paraId: Long): Para? = body.find(paraId)
 
     fun find(query: String): List<WordMatch> {
         val wanted = query.trim()

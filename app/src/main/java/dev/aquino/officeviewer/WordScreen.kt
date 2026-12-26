@@ -1,12 +1,19 @@
 package dev.aquino.officeviewer
 
 import android.graphics.BitmapFactory
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -18,7 +25,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,49 +35,69 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -100,12 +129,24 @@ private const val TABLE_SCALE = 0.85f
 @OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
 fun WordScreen(
-    content: WordContent,
+    session: WordSession,
     name: String,
     lastPosition: () -> ReadingPosition?,
     onPositionChange: (ReadingPosition) -> Unit,
     onOpenOther: () -> Unit,
+    onSave: (Uri) -> Unit,
 ) {
+    val content = session.content
+    // Al guardar se pasa a la copia: la posición debe ir ya a su nombre.
+    val currentOnPositionChange by rememberUpdatedState(onPositionChange)
+    val chooseCopy = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DocumentType.WORD.mime)) {
+        it?.let(onSave)
+    }
+    val suffix = stringResource(R.string.save_copy_suffix)
+    val save = {
+        val copy = session.copy
+        if (copy != null) onSave(copy) else chooseCopy.launch("${name.removeSuffix(".docx").removeSuffix(" $suffix")} $suffix.docx")
+    }
     val initial = remember { lastPosition()?.takeIf { it.page < content.items.size } }
     val list = rememberLazyListState(initial?.page ?: 0, initial?.y?.toInt() ?: 0)
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }
@@ -121,11 +162,12 @@ fun WordScreen(
     }
 
     BackHandler(enabled = searching) { searching = false }
+    BackHandler(enabled = session.editing) { session.stopEditing() }
 
     LaunchedEffect(Unit) {
         snapshotFlow { list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset }
             .debounce(300)
-            .collect { (item, offset) -> onPositionChange(ReadingPosition(item, 0f, offset.toFloat())) }
+            .collect { (item, offset) -> currentOnPositionChange(ReadingPosition(item, 0f, offset.toFloat())) }
     }
     LaunchedEffect(searching, query) {
         matches = null
@@ -152,18 +194,33 @@ fun WordScreen(
                     onNext = { step(1) },
                     onClose = { searching = false },
                 )
+            } else if (session.editing) {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.edit_title)) },
+                    navigationIcon = {
+                        IconButton(onClick = session::stopEditing) {
+                            Icon(painterResource(R.drawable.ic_check), stringResource(R.string.edit_done))
+                        }
+                    },
+                    actions = { SaveButton(session, save) },
+                )
             } else {
                 TopAppBar(
                     title = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     actions = {
+                        IconButton(onClick = session::startEditing) {
+                            Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.edit))
+                        }
                         IconButton(onClick = { searching = true }) {
                             Icon(painterResource(R.drawable.ic_search), stringResource(R.string.search))
                         }
-                        TextButton(onClick = onOpenOther) { Text(stringResource(R.string.open_other)) }
+                        if (session.unsaved) SaveButton(session, save)
+                        else TextButton(onClick = onOpenOther) { Text(stringResource(R.string.open_other)) }
                     },
                 )
             }
         },
+        bottomBar = { if (session.editing) EditBar(session) },
     ) { padding ->
         BoxWithConstraints(
             Modifier.padding(padding).consumeWindowInsets(padding).imePadding().fillMaxSize()
@@ -178,16 +235,17 @@ fun WordScreen(
                 width = maxWidth - PAGE_MARGIN * 2,
                 matches = matches.orEmpty().groupBy { it.paraId },
                 currentMatch = matches.orEmpty().getOrNull(current),
+                session = session.takeIf { it.editing },
             )
             // Las filas de una tabla ancha se desplazan juntas.
-            val tableScrolls = remember(content) { HashMap<Any, ScrollState>() }
-            SelectionContainer {
+            val tableScrolls = remember { HashMap<Long, ScrollState>() }
+            Selectable(enabled = !session.editing) {
                 LazyColumn(
                     state = list,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = PAGE_MARGIN, vertical = 16.dp),
                 ) {
-                    itemsIndexed(content.items) { index, item ->
+                    itemsIndexed(content.items, key = { _, item -> item.key }) { index, item ->
                         when (item) {
                             is WordItem.Paragraph -> {
                                 val next = (content.items.getOrNull(index + 1) as? WordItem.Paragraph)?.para
@@ -197,7 +255,7 @@ fun WordScreen(
                             is WordItem.Row -> TableRowView(
                                 item,
                                 look,
-                                tableScrolls.getOrPut(item.table) { ScrollState(0) },
+                                tableScrolls.getOrPut(item.tableKey) { ScrollState(0) },
                             )
                         }
                     }
@@ -217,7 +275,69 @@ private class Look(
     val width: Dp,
     val matches: Map<Long, List<WordMatch>>,
     val currentMatch: WordMatch?,
+    /** Solo mientras se edita. */
+    val session: WordSession?,
 )
+
+@Composable
+private fun Selectable(enabled: Boolean, content: @Composable () -> Unit) {
+    // Al editar, tocar debe poner el cursor y no seleccionar para copiar.
+    if (enabled) SelectionContainer(content = content) else content()
+}
+
+@Composable
+private fun SaveButton(session: WordSession, onClick: () -> Unit) {
+    TextButton(onClick = onClick, enabled = session.unsaved && !session.saving) {
+        Text(stringResource(if (session.copy == null) R.string.save_copy else R.string.save))
+    }
+}
+
+@Composable
+private fun EditBar(session: WordSession) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(
+            Modifier.fillMaxWidth().imePadding().navigationBarsPadding().heightIn(min = 56.dp).padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (session.activeId == null) {
+                Text(stringResource(R.string.edit_hint), Modifier.weight(1f).padding(horizontal = 8.dp))
+            } else {
+                val style = session.style
+                FormatButton("N", R.string.edit_bold, style.bold == true, SpanStyle(fontWeight = FontWeight.Bold)) { on ->
+                    session.format { it.copy(bold = on) }
+                }
+                FormatButton("K", R.string.edit_italic, style.italic == true, SpanStyle(fontStyle = FontStyle.Italic)) { on ->
+                    session.format { it.copy(italic = on) }
+                }
+                FormatButton("S", R.string.edit_underline, style.underline == true, SpanStyle(textDecoration = TextDecoration.Underline)) { on ->
+                    session.format { it.copy(underline = on) }
+                }
+                IconToggleButton(session.inBulletList, { session.toggleBullets() }) {
+                    Icon(painterResource(R.drawable.ic_list), stringResource(R.string.edit_bullets))
+                }
+            }
+            IconButton(onClick = session::undo, enabled = session.canUndo) {
+                Icon(painterResource(R.drawable.ic_undo), stringResource(R.string.edit_undo))
+            }
+            IconButton(onClick = session::redo, enabled = session.canRedo) {
+                Icon(painterResource(R.drawable.ic_redo), stringResource(R.string.edit_redo))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FormatButton(letter: String, @StringRes label: Int, on: Boolean, style: SpanStyle, onChange: (Boolean) -> Unit) {
+    val description = stringResource(label)
+    IconToggleButton(on, onChange, Modifier.semantics { contentDescription = description }) {
+        Text(
+            buildAnnotatedString { withStyle(style) { append(letter) } },
+            Modifier.clearAndSetSemantics {},
+            fontSize = 20.sp,
+        )
+    }
+}
 
 @Composable
 private fun ParagraphView(para: Para, look: Look, width: Dp, previous: Para? = null, next: Para? = null) {
@@ -264,14 +384,18 @@ private fun ParagraphView(para: Para, look: Look, width: Dp, previous: Para? = n
         segments.forEachIndexed { index, segment ->
             when (segment) {
                 is Segment.Text -> {
-                    val text = remember(para, segment, look.matches[para.id], look.currentMatch, look.scale, background) {
+                    val text = remember(para, segment, look.matches[para.id], look.currentMatch, look.scale, background, look.session) {
                         styledText(para, segment, look, background)
                     }
                     Row {
                         if (label != null && index == 0) {
                             Text(label, Modifier.widthIn(min = hanging.coerceIn(18f, 48f).dp).padding(end = 6.dp), style = style)
                         }
-                        Text(text, Modifier.weight(1f), style = style)
+                        when {
+                            look.session == null -> Text(text, Modifier.weight(1f), style = style)
+                            look.session.activeId == para.id -> ParagraphField(look.session, para, text, style, Modifier.weight(1f))
+                            else -> TappableText(look.session, para, text, style, Modifier.weight(1f))
+                        }
                     }
                 }
                 is Segment.Picture -> Picture(segment.run, look, width)
@@ -284,6 +408,49 @@ private fun ParagraphView(para: Para, look: Look, width: Dp, previous: Para? = n
                 Segment.Unsupported -> Missing(R.string.word_graphic_unsupported)
             }
         }
+    }
+}
+
+@Composable
+private fun TappableText(session: WordSession, para: Para, text: AnnotatedString, style: TextStyle, modifier: Modifier) {
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val context = LocalContext.current
+    Text(
+        text,
+        modifier.pointerInput(para) {
+            detectTapGestures { point ->
+                if (session.canEdit(para)) session.activate(para.id, layout?.getOffsetForPosition(point) ?: para.length)
+                else Toast.makeText(context, R.string.edit_objects, Toast.LENGTH_SHORT).show()
+            }
+        },
+        style = style,
+        onTextLayout = { layout = it },
+    )
+}
+
+@Composable
+private fun ParagraphField(session: WordSession, para: Para, text: AnnotatedString, style: TextStyle, modifier: Modifier) {
+    val focus = remember { FocusRequester() }
+    // El campo guarda texto plano; el formato del documento se pinta encima, letra por letra.
+    val painted = remember(text) {
+        VisualTransformation { plain ->
+            val styled = buildAnnotatedString { append(WordSession.MARK); append(text) }
+            TransformedText(if (styled.length == plain.length) styled else plain, OffsetMapping.Identity)
+        }
+    }
+    val inputKey = session.inputKey
+    key(inputKey) {
+        BasicTextField(
+            value = session.input,
+            onValueChange = { session.onInputChange(inputKey, it) },
+            modifier = modifier.focusRequester(focus),
+            readOnly = session.saving,
+            textStyle = style,
+            visualTransformation = painted,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        )
+        LaunchedEffect(para.id) { focus.requestFocus() }
     }
 }
 
@@ -322,7 +489,7 @@ private fun TableRowView(row: WordItem.Row, look: Look, scroll: ScrollState) {
 }
 
 private fun Look.inCell(fill: Color) =
-    Look(content, scale * TABLE_SCALE, fill, text, link, width, matches, currentMatch)
+    Look(content, scale * TABLE_SCALE, fill, text, link, width, matches, currentMatch, session)
 
 @Composable
 private fun Picture(run: Run, look: Look, width: Dp) {
@@ -388,7 +555,7 @@ private fun styledText(para: Para, segment: Segment.Text, look: Look, background
                 listOf("https://", "http://", "mailto:").any { url.startsWith(it, ignoreCase = true) }
             }
             addStyle(spanStyle(styles.effective(para, run), look, background, isLink = target != null), start, end)
-            if (target != null) addLink(LinkAnnotation.Url(target), start, end)
+            if (target != null && look.session == null) addLink(LinkAnnotation.Url(target), start, end)
         }
         look.matches[para.id].orEmpty().forEach { match ->
             val start = maxOf(match.range.first, segment.start) - segment.start

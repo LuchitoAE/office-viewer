@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.ext.SdkExtensions
 import android.provider.OpenableColumns
 import android.util.Log
+import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,11 +41,14 @@ val modernPdfRenderer: Boolean =
         SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13
 
 sealed interface OpenDocument : AutoCloseable {
+    val unsaved: Boolean get() = false
+
     class Pdf(val pdf: PdfDocument) : OpenDocument {
         override fun close() = pdf.close()
     }
 
-    class Word(val content: WordContent) : OpenDocument {
+    class Word(val session: WordSession) : OpenDocument {
+        override val unsaved get() = session.unsaved
         override fun close() = Unit
     }
 
@@ -79,7 +83,26 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     var state by mutableStateOf<ViewerState>(ViewerState.Empty)
         private set
 
-    fun open(uri: Uri, password: String? = null) {
+    /** Lo que se iba a hacer, a la espera de confirmar que se descartan los cambios sin guardar. */
+    var pendingExit by mutableStateOf<(() -> Unit)?>(null)
+        private set
+
+    private fun unlessUnsaved(action: () -> Unit) {
+        if ((state as? ViewerState.Ready)?.document?.unsaved == true) pendingExit = action else action()
+    }
+
+    fun discardChanges() {
+        pendingExit?.invoke()
+        pendingExit = null
+    }
+
+    fun keepEditing() {
+        pendingExit = null
+    }
+
+    fun open(uri: Uri, password: String? = null) = unlessUnsaved { load(uri, password) }
+
+    private fun load(uri: Uri, password: String?) {
         loadJob?.cancel()
         replaceState(ViewerState.Loading)
         loadJob = viewModelScope.launch {
@@ -88,7 +111,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                 val type = typeOf(uri, name)
                 val document = when (type) {
                     DocumentType.PDF -> OpenDocument.Pdf(loader.openDocument(uri, password))
-                    DocumentType.WORD -> OpenDocument.Word(readFile(uri) { WordContent(Docx.read(it)) })
+                    DocumentType.WORD -> OpenDocument.Word(WordSession(readFile(uri) { WordContent(Docx.read(it)) }))
                     DocumentType.EXCEL -> OpenDocument.Excel(readFile(uri) { XlsxReader.read(it) })
                 }
                 replaceState(ViewerState.Ready(document, uri, name))
@@ -119,10 +142,49 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun close() {
+    fun close() = unlessUnsaved {
         loadJob?.cancel()
         replaceState(ViewerState.Empty)
     }
+
+    /** Guarda el documento editado en [uri], que nunca es el original, y sigue sobre esa copia. */
+    fun saveWord(document: OpenDocument.Word, uri: Uri) {
+        val session = document.session
+        if (session.saving) return
+        session.saving = true
+        viewModelScope.launch {
+            try {
+                val (bytes, body) = withContext(Dispatchers.Default) { session.write() }
+                withContext(Dispatchers.IO) {
+                    val output = getApplication<Application>().contentResolver.openOutputStream(uri, "wt")
+                        ?: throw IOException("No se puede escribir")
+                    output.use { it.write(bytes) }
+                }
+                session.onSaved(body)
+                session.copy = uri
+                toast(R.string.saved)
+                if ((state as? ViewerState.Ready)?.document === document) {
+                    val name = displayName(uri)
+                    replaceState(ViewerState.Ready(document, uri, name))
+                    val key = uri.toString()
+                    if (store.keepAccess(key)) updateRecents(recents.withOpened(key, name, DocumentType.WORD))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("ViewerViewModel", "No se pudo guardar", e)
+                toast(R.string.save_error)
+            } catch (e: VirtualMachineError) {
+                Log.w("ViewerViewModel", "Sin memoria para guardar", e)
+                toast(R.string.save_error)
+            } finally {
+                session.saving = false
+            }
+        }
+    }
+
+    private fun toast(@StringRes message: Int) =
+        Toast.makeText(getApplication(), message, Toast.LENGTH_LONG).show()
 
     fun lastPosition(uri: Uri): ReadingPosition? =
         recents.find { it.uri == uri.toString() }?.position

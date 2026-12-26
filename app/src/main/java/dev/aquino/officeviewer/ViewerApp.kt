@@ -70,7 +70,14 @@ fun ViewerApp(viewModel: ViewerViewModel, updates: UpdateViewModel) {
                     is OpenDocument.Pdf ->
                         PdfScreen(document.pdf, state.name, lastPosition, savePosition, pickDocument)
                     is OpenDocument.Word ->
-                        WordScreen(document.content, state.name, lastPosition, savePosition, pickDocument)
+                        WordScreen(
+                            session = document.session,
+                            name = state.name,
+                            lastPosition = lastPosition,
+                            onPositionChange = savePosition,
+                            onOpenOther = pickDocument,
+                            onSave = { viewModel.saveWord(document, it) },
+                        )
                     is OpenDocument.Excel ->
                         SheetScreen(document.workbook, state.name, lastPosition, savePosition, pickDocument)
                 }
@@ -88,6 +95,19 @@ fun ViewerApp(viewModel: ViewerViewModel, updates: UpdateViewModel) {
             (updates.state as? UpdateState.Available)?.let {
                 UpdateDialog(it.release, { updates.install(it.release) }, updates::dismiss)
             }
+        }
+        if (viewModel.pendingExit != null) {
+            AlertDialog(
+                onDismissRequest = viewModel::keepEditing,
+                title = { Text(stringResource(R.string.unsaved_title)) },
+                text = { Text(stringResource(R.string.unsaved_text)) },
+                confirmButton = {
+                    TextButton(onClick = viewModel::keepEditing) { Text(stringResource(R.string.unsaved_stay)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = viewModel::discardChanges) { Text(stringResource(R.string.unsaved_discard)) }
+                },
+            )
         }
         if (state is ViewerState.NeedsPassword) {
             PasswordDialog(

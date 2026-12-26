@@ -1,8 +1,8 @@
 # Plan y contexto — Suite Office para Android (visor de documentos)
 
-> Documento de contexto y planificación. **Aún sin desarrollo.**
+> Documento de contexto y planificación. El estado real está en §11.
 > Fecha: 2026-12-26
-> Directorio del proyecto: `/home/aquino/Proyectos/Proyecto_apk_suite_office` (vacío)
+> Directorio del proyecto: `/home/aquino/Proyectos/Proyecto_apk_suite_office`
 
 ---
 
@@ -157,6 +157,8 @@ Es totalmente viable. Flujo:
 
 ## 8. Roadmap por releases
 
+> Plan original. El orden real cambió: ver §11.
+
 | Versión | Contenido |
 |---|---|
 | **v0.1.0** | Fundaciones: repo, CI, firma, release automático, shell de app (inicio, SAF, recientes, intent-filters, ajustes) y **updater funcionando de punta a punta** |
@@ -178,17 +180,31 @@ Cada release incluye APK y notas; la app muestra esas notas en el diálogo de ac
 
 ---
 
-## 10. Preguntas pendientes para cerrar el plan
+## 10. Preguntas
 
-1. ¿Confirmar **repo público** y definir nombre del repo, `applicationId` (p. ej. `dev.aquino.officeviewer`) y nombre de la app?
-2. ¿Qué **Android/versión** tiene el teléfono principal? (define `minSdk` y degradación elegante)
-3. ¿Firma automática en GitHub Actions con keystore en Secrets, o firmar localmente y solo subir el APK al release?
-4. Después de DOCX, ¿**XLSX o PPTX** primero? (PPTX es mucho más difícil que XLSX)
-5. ¿Idioma de UI solo español, o español + inglés desde el inicio?
+Resueltas: repo público `LuchitoAE/office-viewer`; app "Office Viewer", `dev.aquino.officeviewer`; Android 9 o superior; firma en local; XLSX antes que PPTX (decidido durante el desarrollo por ser más sencillo).
+
+Pendientes:
+
+1. ¿Idioma de UI solo español, o español + inglés?
+2. ¿Qué licencia lleva el código propio? Sin una, nadie más puede reutilizarlo.
 
 ---
 
-## 11. Estado actual
+## 11. Estado actual (2026-12-26)
 
-- El directorio del proyecto está vacío; no hay código ni repositorio git todavía.
-- Siguiente paso cuando se decida: crear repo y ejecutar la fase **v0.1.0**.
+| Versión | Contenido |
+|---|---|
+| v0.1.0 | PDF: lectura, búsqueda, contraseñas, recientes, última posición; actualizador |
+| v0.2.0 | Lector de Word |
+| v0.3.0 | Lector de Excel |
+| v0.4.0 | Edición básica de Word en una copia |
+
+Probado en emuladores con Android 9 y 16. Sin probar: teléfono real, Android 10–15 y PDF muy grandes.
+
+### Límites conocidos
+
+- **General**: no abre .doc, .xls ni documentos de Office con contraseña. Tampoco PowerPoint.
+- **Word**: no muestra encabezados, pies, notas al pie, gráficos ni SmartArt; imágenes EMF/WMF como aviso; tablas anidadas aplanadas.
+- **Edición de Word**: no se editan párrafos con imágenes, campos o símbolos especiales; no se insertan tablas ni imágenes (el modelo `DocEditor` ya permite tablas y reemplazar todo); al editar un párrafo se aceptan sus cambios registrados. Si Android cierra la app en segundo plano, lo no guardado se pierde. Una tecla pulsada a menos de unos 100 ms de Enter puede perderse.
+- **Excel**: solo lectura; sin gráficos, imágenes, formato condicional ni comentarios; las fracciones se muestran como decimales.
