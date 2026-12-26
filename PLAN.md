@@ -1,0 +1,194 @@
+# Plan y contexto — Suite Office para Android (visor de documentos)
+
+> Documento de contexto y planificación. **Aún sin desarrollo.**
+> Fecha: 2026-12-26
+> Directorio del proyecto: `/home/aquino/Proyectos/Proyecto_apk_suite_office` (vacío)
+
+---
+
+## 1. La idea
+
+Crear una **app Android nativa** (APK) para abrir y visualizar archivos de oficina y PDF:
+
+- `.pdf`
+- `.docx` (y a futuro `.doc`)
+- `.xlsx` (y a futuro `.xls`)
+- `.pptx` (y a futuro `.ppt`)
+- Más adelante, otros formatos (ODF, RTF, etc.)
+
+Objetivos:
+
+- Que sea **fluida y ligera** (experiencia nativa, no una web envuelta).
+- **Offline y privada** (procesamiento local, sin subir documentos a la nube).
+- **Uso personal**, sin fines económicos; el código se publica en GitHub.
+- **Crecimiento incremental**: empezar por PDF, luego DOCX, luego el resto, sacando versiones que la propia app pueda detectar y actualizar.
+- **A futuro: edición** (primero anotaciones/resaltados en PDF, luego edición básica de Office).
+- Sin anuncios ni telemetría; sin dependencia de servicios de terceros.
+
+---
+
+## 2. Decisiones ya tomadas por el usuario
+
+1. **Edición**: a futuro, sí; primero visor y luego se habilita edición.
+2. **Estrategia**: construcción propia por partes, con arquitectura preparada para actualizaciones e incorporación de nuevos formatos/motores.
+3. **Prioridad de formatos**: primero **PDF**, luego **DOCX**, el resto puede esperar.
+4. **Distribución**: repositorio en GitHub + releases; actualización desde la propia app; uso personal. Repo preferiblemente público (o privado si conviene, evaluado más abajo).
+5. **Experiencia**: hay experiencia en Android, sin preferencia cerrada de stack (se recomienda el estándar moderno).
+
+---
+
+## 3. Panorama: ¿ya hay opciones hechas?
+
+| App | Licencia | Pros | Contras |
+|---|---|---|---|
+| **LibreOffice Viewer** | Open source (MPL-2.0) | Renderiza con el motor real de LibreOffice: docx, xlsx, pptx, odt, pdf (Poppler). Offline y privado | Edición experimental, UI poco pulida |
+| **Collabora Office** | Open source | Basado en LibreOfficeKit, más pulido, permite editar | Pesada |
+| **ONLYOFFICE** | AGPL-3.0 | Buena fidelidad, editor completo | En Android es un shell WebView, no nativo |
+| **WPS / Microsoft 365 / Google Drive** | Cerradas | Funciona todo, gratis para ver | Ads, suscripción para editar, telemetría/nube |
+| **Visores PDF** (Xodo, Acrobat, MuPDF) | Mixto | Maduros | Solo PDF |
+
+Conclusión: para "ver" ya hay solución; el hueco real es un **visor propio, ligero, offline, sin ads y con UI moderna**, que podamos ampliar a edición.
+
+---
+
+## 4. El triángulo de decisión técnica
+
+No se puede tener a la vez **100% nativo + fidelidad total en Office + APK ligero**. Hay que elegir por formato:
+
+### 4.1 PDF (lo más nativo y de mayor fidelidad)
+
+- `PdfRenderer` de Android (API 21+), basado en PDFium por debajo.
+- **Android 15 (API 35)** amplía `PdfRenderer`: búsqueda de texto, selección, contraseñas, anotaciones y scroll rápido.
+- `PdfRendererPreV` expone las APIs de Android 15 en **API 30–34**.
+- **Jetpack PDF (`androidx.pdf`)**: `pdf-viewer`, `pdf-compose`, formularios, anotaciones, `EditablePdfViewerFragment`. En **1.0.0-beta01 (ago-2026)**, aún beta y con APIs experimentales; conviene evaluarlo (spike) y aislarlo tras una abstracción.
+- Alternativas de motor: **PDFium** (BSD, vía JNI) o **MuPDF** (AGPL o licencia comercial).
+- Evitar WebView / PDF.js si se busca fluidez nativa.
+
+### 4.2 DOCX / XLSX / PPTX (el reto real)
+
+| Enfoque | Fidelidad | Peso APK | Esfuerzo | Notas |
+|---|---|---|---|---|
+| **LibreOfficeKit (LOK) vía NDK/JNI** | Alta | 100–300 MB | Alto (compilación cruzada, integración) | Base de Collabora / LibreOffice Viewer; MPL-2.0 |
+| **Parser OOXML propio + render nativo** (Compose/RecyclerView) | Media; buena en documentos comunes | <30 MB | Medio | OOXML = ZIP + XML; control total y fluido; se mejora por iteraciones |
+| **Apache POI / docx4j** | Datos sí, render no | Medio | Bajo/medio | POI es pesado y problemático en Android; sirven para extraer/manipular datos |
+| **Híbrido WebView + JS** (docx-preview, SheetJS, PPTXjs) | Media | Ligero | Bajo | Rápido de prototipar, pero no es nativo; fluidez depende de WebView |
+| **Conversión en servidor** | Alta | Ligero | Medio | Rompe offline/privacidad; costos |
+
+Nota clave: **renderizar ≠ editar**. Editar Office con fidelidad total es otro nivel de proyecto; como visor read-only es totalmente abordable por fases.
+
+### 4.3 Respuesta sobre fidelidad
+
+- **PDF: alta fidelidad desde el día 1** (motor PDFium).
+- **DOCX con parser propio: fidelidad buena en documentos comunes, no total.** Se cubren párrafos, estilos, negritas/cursivas/colores, alineación, listas, tablas, imágenes, hipervínculos; layouts complejos, SmartArt, gráficos, ecuaciones o columnas avanzadas se van completando por iteraciones.
+- **Fidelidad total + edición Office real** solo con **LibreOfficeKit** (APK enorme y build complejo). Por eso la arquitectura trata los motores como **plugins intercambiables**: mañana se puede añadir un motor LOK sin reescribir la app.
+
+---
+
+## 5. Stack recomendado
+
+- **Kotlin 2.x + Jetpack Compose + Material 3** (UI), Navigation Compose type-safe.
+- **Hilt** (inyección de dependencias), **Room** (recientes, favoritos, anotaciones), **DataStore** (ajustes).
+- **Coroutines + Flow**.
+- **WorkManager** (comprobación periódica de actualizaciones).
+- **OkHttp + kotlinx.serialization** (API de GitHub).
+- **Coil** (imágenes).
+- **SAF / Storage Access Framework**: `ACTION_OPEN_DOCUMENT` + permisos persistentes; `Intent` filters para MIME `application/pdf`, docx, xlsx, pptx; sin permisos amplios de almacenamiento.
+- **Visor PDF**: capa de render propio con caché LRU de bitmaps, pre-render asíncrono de páginas adyacentes, `LazyColumn`/RecyclerView; evaluar `androidx.pdf` en spike para búsqueda/selección/anotaciones.
+- `minSdk 26` (Android 8) o 28–30 según dispositivo objetivo; `targetSdk 36`.
+- **GitHub Actions**: lint, tests, build y publicación de release firmado.
+
+---
+
+## 6. Actualizaciones dentro de la app desde GitHub Releases
+
+Es totalmente viable. Flujo:
+
+1. La app consulta `GET /repos/{owner}/{repo}/releases/latest`.
+2. Compara `versionCode` del release con el instalado.
+3. Muestra diálogo con changelog (notas del release) y botón "Actualizar".
+4. Descarga el `.apk` adjunto con progreso y verifica su SHA-256.
+5. Lo entrega con `PackageInstaller` (sesión); Android muestra la pantalla de confirmación.
+6. Opcional: `WorkManager` revisa periódicamente y notifica si hay versión nueva.
+
+### Requisitos y límites
+
+- **No se puede instalar en silencio** (salvo root/Shizuku): el usuario confirma cada instalación.
+- Permiso `REQUEST_INSTALL_PACKAGES` + activar "Instalar apps desconocidas" para la app.
+- **Misma keystore de firma en todos los releases**; si cambia, Android rechaza la actualización. La keystore y sus contraseñas viven en GitHub Secrets y en backup local, nunca en el repo.
+- **Repo público recomendado**: la API de releases funciona sin token. En repo privado se necesitaría un token y embeberlo en el APK es inseguro (alternativas: repo público mínimo solo para releases, u Obtainium como actualizador externo).
+- GitHub Actions puede compilar y publicar el release automáticamente al empujar un tag `vX.Y.Z`.
+- La API sin autenticar tiene límite de 60 peticiones/hora por IP (suficiente).
+
+---
+
+## 7. Arquitectura propuesta (preparada para crecer)
+
+```text
+:app
+:core:model          DocumentRef, DocumentType, Capabilities (VIEW, SEARCH, ANNOTATE, EDIT)
+:core:document       DocumentEngine / DocumentHandler (contrato) + registro de motores
+:core:data           SAF, recientes, settings, repositorio de documentos
+:core:designsystem   Tema y componentes
+:core:network        Cliente GitHub Releases
+:core:updater        Check, descarga, verificación SHA-256, PackageInstaller
+:feature:library     Inicio: recientes, abrir archivo
+:feature:pdf         Motor + UI PDF
+:feature:docx        Motor + UI DOCX
+:feature:settings
+(futuro) :feature:xlsx, :feature:pptx, :engine:libreoffice
+```
+
+### Contrato tipo plugin
+
+- `DocumentHandler` declara qué tipos abre (`canHandle`) y qué capacidades tiene (`VIEW`, `SEARCH`, `ANNOTATE`, `EDIT`).
+- Añadir un formato = nuevo módulo + registrarlo en DI.
+- La UI de edición futura se activa según capacidades.
+- Las ediciones se guardan como copia o sidecar sin tocar el original por defecto (no destructivo).
+- Motores intercambiables: PDF nativo / `androidx.pdf` / PDFium; Office parser propio / LibreOfficeKit.
+
+### Principios
+
+- Offline-first y privacidad por diseño.
+- Solo permiso `INTERNET` para el actualizador; sin analítica.
+- Original intacto; "Guardar copia" explícito.
+- Módulos por feature para releases incrementales.
+
+---
+
+## 8. Roadmap por releases
+
+| Versión | Contenido |
+|---|---|
+| **v0.1.0** | Fundaciones: repo, CI, firma, release automático, shell de app (inicio, SAF, recientes, intent-filters, ajustes) y **updater funcionando de punta a punta** |
+| **v0.2.0** | PDF MVP: render, scroll continuo, zoom, miniaturas, índice, indicador de página |
+| **v0.3.0** | PDF pro: búsqueda, selección/copia, modo oscuro, PDFs con contraseña, recordar última página, compartir/imprimir |
+| **v0.4.0** | Primera "edición": resaltados/anotaciones en PDF y exportar copia (spike `androidx.pdf` editable vs PDFium/PdfBox) |
+| **v0.5.0** | DOCX MVP: parser OOXML propio (ZIP+XML): párrafos, estilos, negrita/cursiva/color, alineación, listas, imágenes, tablas, hipervínculos |
+| **v0.6.0+** | Mejoras de fidelidad DOCX; luego XLSX y PPTX; edición básica DOCX y/o evaluación de motor LOK |
+
+Cada release incluye APK y notas; la app muestra esas notas en el diálogo de actualización.
+
+---
+
+## 9. Licencias y notas de distribución
+
+- Licencias cómodas: Apache 2.0 (POI, PdfBox, docx4j), BSD (PDFium), MIT.
+- Evitar AGPL (MuPDF, OnlyOffice) salvo aceptar sus obligaciones; LOK es MPL-2.0.
+- Google está desplegando la **verificación de desarrollador** para APKs instalados fuera de Play (2026 en algunos países, 2027 global); para uso personal hay flujos alternativos, pero conviene tenerlo en cuenta en la estrategia de instalación.
+
+---
+
+## 10. Preguntas pendientes para cerrar el plan
+
+1. ¿Confirmar **repo público** y definir nombre del repo, `applicationId` (p. ej. `dev.aquino.officeviewer`) y nombre de la app?
+2. ¿Qué **Android/versión** tiene el teléfono principal? (define `minSdk` y degradación elegante)
+3. ¿Firma automática en GitHub Actions con keystore en Secrets, o firmar localmente y solo subir el APK al release?
+4. Después de DOCX, ¿**XLSX o PPTX** primero? (PPTX es mucho más difícil que XLSX)
+5. ¿Idioma de UI solo español, o español + inglés desde el inicio?
+
+---
+
+## 11. Estado actual
+
+- El directorio del proyecto está vacío; no hay código ni repositorio git todavía.
+- Siguiente paso cuando se decida: crear repo y ejecutar la fase **v0.1.0**.

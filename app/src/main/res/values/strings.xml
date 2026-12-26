@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">Office Viewer</string>
+    <string name="open_pdf">Abrir PDF</string>
+    <string name="open_other">Abrir otro</string>
+    <string name="home_hint">Tus documentos se leen en el teléfono, sin conexión.</string>
+    <string name="password_title">PDF protegido</string>
+    <string name="password_label">Contraseña</string>
+    <string name="password_wrong">Contraseña incorrecta</string>
+    <string name="password_unsupported">Este PDF tiene contraseña y la versión de Android de este teléfono no permite abrirlo.</string>
+    <string name="open">Abrir</string>
+    <string name="cancel">Cancelar</string>
+    <string name="open_error">No se pudo abrir el documento.</string>
+    <string name="recents">Recientes</string>
+    <string name="page_number">Página %1$d</string>
+    <string name="forget">Quitar %1$s de recientes</string>
+    <string name="search">Buscar</string>
+    <string name="search_close">Cerrar búsqueda</string>
+    <string name="search_previous">Resultado anterior</string>
+    <string name="search_next">Resultado siguiente</string>
+</resources>
