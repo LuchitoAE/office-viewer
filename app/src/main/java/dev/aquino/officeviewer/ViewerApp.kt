@@ -52,7 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 
 @Composable
-fun ViewerApp(viewModel: ViewerViewModel) {
+fun ViewerApp(viewModel: ViewerViewModel, updates: UpdateViewModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { viewModel.open(it) }
     }
@@ -80,7 +80,11 @@ fun ViewerApp(viewModel: ViewerViewModel) {
                 onPick = pickPdf,
                 onOpen = { viewModel.open(it.uri.toUri()) },
                 onForget = viewModel::forget,
+                updateFooter = { UpdateFooter(updates.state, onCheck = { updates.check() }) },
             )
+            (updates.state as? UpdateState.Available)?.let {
+                UpdateDialog(it.release, { updates.install(it.release) }, updates::dismiss)
+            }
         }
         if (state is ViewerState.NeedsPassword) {
             PasswordDialog(
@@ -101,14 +105,20 @@ private fun HomeScreen(
     onPick: () -> Unit,
     onOpen: (Recent) -> Unit,
     onForget: (Recent) -> Unit,
+    updateFooter: @Composable () -> Unit,
 ) {
     Scaffold(
         topBar = { TopAppBar(title = { Text(stringResource(R.string.app_name)) }) },
         bottomBar = {
-            Button(
-                onClick = onPick,
+            Column(
                 modifier = Modifier.navigationBarsPadding().padding(16.dp).fillMaxWidth(),
-            ) { Text(stringResource(R.string.open_pdf)) }
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Button(onClick = onPick, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.open_pdf))
+                }
+                updateFooter()
+            }
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {

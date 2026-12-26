@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Estado
 
-Existe un visor PDF en un solo módulo `:app`: abrir con SAF o desde otra app (`ACTION_VIEW`), contraseña, recientes, última posición de lectura y búsqueda de texto. Aún no hay DOCX ni actualizador. `PLAN.md` recoge el alcance, la comparativa de motores y el roadmap.
+Existe un visor PDF en un solo módulo `:app`: abrir con SAF o desde otra app (`ACTION_VIEW`), contraseña, recientes, última posición de lectura y búsqueda de texto. Se actualiza desde los releases de `LuchitoAE/office-viewer` (público). Aún no hay DOCX. `PLAN.md` recoge el alcance, la comparativa de motores y el roadmap.
 
 ## Comandos
 
@@ -18,7 +18,17 @@ Java 21 está en `~/.local/share/jdks/temurin-21` y el SDK en `~/Android/Sdk`. L
 emulator -avd officeviewer  # Android 16; `android9` es el mínimo soportado; está en ~/Android/Sdk/emulator/ (fuera del PATH)
 ```
 
+## Publicar una versión
+
+1. Subir `appVersion` en `app/build.gradle.kts` (única fuente; `versionCode` se calcula) y hacer commit en `main`.
+2. `scripts/release.sh "Notas"`: ejecuta tests y lint, firma, crea el tag, hace push y publica el release. Las notas se muestran en el diálogo de actualización.
+
+La clave de firma está en `~/.config/office-viewer/`, fuera del repo; se firma en local, no en CI. Sin ella no se puede actualizar la app instalada: no regenerarla nunca. Para probar el actualizador, instalar un release compilado con `-PappVersion=0.0.1`. El debug usa el sufijo `.debug` y no busca actualizaciones solo.
+
 ## Código actual
+
+`UpdateViewModel` consulta el último release (automático una vez al día), descarga el APK, verifica el `digest` SHA-256 que da la API de GitHub y lo entrega a `PackageInstaller`.
+
 
 `ViewerViewModel` es dueño del `PdfDocument` y de un único `ViewerState`; todo cambio de estado pasa por `replaceState`, que cierra el documento anterior. `ViewerApp` pinta ese estado con `PdfViewer` de `androidx.pdf`, cuya API Compose es experimental.
 
@@ -41,7 +51,6 @@ Aún sin aplicar salvo Compose. Multi-módulo previsto: `:app`, `:core:*` (model
 - **Motores como plugins**: `:core:document` define el contrato `DocumentHandler`, que declara los tipos que abre (`canHandle`) y sus capacidades (`VIEW`, `SEARCH`, `ANNOTATE`, `EDIT`). Añadir un formato es crear un módulo y registrarlo en DI. La UI se activa según capacidades, no según formato, para poder cambiar de motor (p. ej. a LibreOfficeKit) sin reescribir la app.
 - **PDF**: Jetpack PDF (`androidx.pdf`, beta), que ya incluye anotaciones y formularios. Sustituye al render propio de `PLAN.md`.
 - **DOCX**: parser OOXML (ZIP + XML) con render nativo, partiendo del lector de [OAF](https://github.com/PremPoddar/OAF) (Apache 2.0, conservar su atribución); se busca buena fidelidad en documentos comunes, no total.
-- **Updater**: consulta `releases/latest` de GitHub, compara `versionCode`, descarga el APK, verifica su SHA-256 e instala con `PackageInstaller`. Debe funcionar de punta a punta ya en v0.1.0.
 
 ## Restricciones
 
@@ -54,4 +63,4 @@ Aún sin aplicar salvo Compose. Multi-módulo previsto: `:app`, `:core:*` (model
 
 ## Decisiones pendientes
 
-Consultar al usuario antes de asumirlas (`PLAN.md` §10): visibilidad y nombre del repo, `applicationId` y nombre definitivos (ahora `dev.aquino.officeviewer` y "Office Viewer", provisionales), firma en CI o local, XLSX o PPTX después de DOCX, e idiomas de la UI.
+Consultar al usuario antes de asumirlas (`PLAN.md` §10): XLSX o PPTX después de DOCX, idiomas de la UI y licencia del código. El nombre "Office Viewer" y el `applicationId` `dev.aquino.officeviewer` son definitivos.

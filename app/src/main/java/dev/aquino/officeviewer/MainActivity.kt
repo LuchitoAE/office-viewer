@@ -9,12 +9,13 @@ import androidx.activity.viewModels
 
 class MainActivity : ComponentActivity() {
     private val viewModel: ViewerViewModel by viewModels()
+    private val updates: UpdateViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) openFrom(intent)
-        setContent { ViewerApp(viewModel) }
+        setContent { ViewerApp(viewModel, updates) }
     }
 
     override fun onNewIntent(intent: Intent) {

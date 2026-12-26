@@ -17,4 +17,13 @@
     <string name="search_close">Cerrar búsqueda</string>
     <string name="search_previous">Resultado anterior</string>
     <string name="search_next">Resultado siguiente</string>
+    <string name="update_check">Versión %1$s · Buscar actualizaciones</string>
+    <string name="update_checking">Buscando actualizaciones…</string>
+    <string name="update_none">Versión %1$s · Ya tienes la última</string>
+    <string name="update_failed">No se pudo actualizar · Reintentar</string>
+    <string name="update_downloading">Descargando actualización: %1$d %%</string>
+    <string name="update_installing">Instalando actualización…</string>
+    <string name="update_title">Versión %1$s disponible</string>
+    <string name="update_install">Actualizar</string>
+    <string name="update_later">Ahora no</string>
 </resources>
