@@ -172,6 +172,7 @@ fun PdfScreen(
         },
         bottomBar = { if (marks.editing) MarkBar(marks) },
     ) { padding ->
+        NoteDialog(marks)
         Box(Modifier.padding(padding).consumeWindowInsets(padding).imePadding().fillMaxSize()) {
             PdfViewer(
                 pdfDocument = document,

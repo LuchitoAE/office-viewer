@@ -104,6 +104,36 @@ class MarkWriterTest {
     }
 
     @Test
+    fun notesSurviveOnAnyRotation() {
+        val note = NoteMark(0, 0x1565C0, "Año (1)\nmañana y una línea larga", 14f, Spot(100f, 50f), 120f)
+        assertThat(note.lines).containsExactly("Año (1)", "mañana y una", "línea larga").inOrder()
+        for (rotation in listOf(0, 90, 180, 270)) {
+            val source = folder.newFile()
+            PDDocument.load(pdf()).use { document ->
+                document.pages.forEach { it.rotation = rotation }
+                document.save(source)
+            }
+            val marked = folder.newFile()
+            writeMarks(source, null, listOf(note), marked)
+            val found = liftMarks(marked, null, folder.newFile())!!.single() as NoteMark
+            assertThat(found.text).isEqualTo(note.text)
+            assertThat(found.lines).isEqualTo(note.lines)
+            assertThat(found.color to found.size).isEqualTo(note.color to note.size)
+            assertThat(found.at.x).isWithin(0.01f).of(100f)
+            assertThat(found.at.y).isWithin(0.01f).of(50f)
+        }
+    }
+
+    @Test
+    fun notesWrapAndRejectOtherAlphabets() {
+        assertThat(wrapText("aaaa", 10f, 12f)).containsExactly("aa", "aa").inOrder()
+        assertThat(wrapText("a  b\n\nc", 10f, 500f)).containsExactly("a  b", "", "c").inOrder()
+        assertThat(textWidth("A ñ", 1000f)).isEqualTo(667f + 278f + 556f)
+        assertThat(unwritable("¿Qué? 5 €\n“sí”…")).isEmpty()
+        assertThat(unwritable("a😀日😀")).isEqualTo("😀日")
+    }
+
+    @Test
     fun keepsThePassword() {
         val target = folder.newFile()
         writeMarks(pdf("clave"), "clave", marks, target)

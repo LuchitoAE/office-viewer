@@ -2,6 +2,7 @@ package dev.aquino.officeviewer
 
 import com.google.common.truth.Truth.assertThat
 import dev.aquino.officeviewer.pdf.InkMark
+import dev.aquino.officeviewer.pdf.NoteMark
 import dev.aquino.officeviewer.pdf.Spot
 import org.junit.Test
 
@@ -47,6 +48,26 @@ class PdfMarksTest {
         assertThat(marks.color).isEqualTo(MarkTool.PEN.colors.first())
         marks.tool = MarkTool.HIGHLIGHT
         assertThat(marks.color).isEqualTo(0x90D5FF)
+    }
+
+    @Test
+    fun writesCorrectsAndRemovesNotes() {
+        val marks = PdfMarks()
+        marks.tool = MarkTool.NOTE
+        marks.startNote(0, Spot(1f, 1f), 100f)
+        marks.finishNote()
+        assertThat(marks.unsaved).isFalse()
+        marks.startNote(0, Spot(1f, 1f), 100f)
+        marks.note = marks.note!!.copy(text = "Hola ", size = 22f)
+        marks.finishNote()
+        val note = marks.marks.single() as NoteMark
+        assertThat(note.text to note.size).isEqualTo("Hola" to 22f)
+        marks.startNote(note)
+        marks.note = marks.note!!.copy(text = "")
+        marks.finishNote()
+        assertThat(marks.marks).isEmpty()
+        marks.undo()
+        assertThat(marks.marks).containsExactly(note)
     }
 
     @Test

@@ -49,6 +49,15 @@
     <string name="mark_highlight">Resaltar</string>
     <string name="mark_underline">Subrayar</string>
     <string name="mark_pen">Dibujar</string>
+    <string name="mark_note">Escribir</string>
+    <string name="note_new">Escribir en la página</string>
+    <string name="note_edit">Corregir el texto</string>
+    <string name="note_text">Texto</string>
+    <string name="note_small">Pequeño</string>
+    <string name="note_normal">Normal</string>
+    <string name="note_large">Grande</string>
+    <string name="note_done">Listo</string>
+    <string name="note_unwritable">No se puede escribir aquí: %1$s</string>
     <string name="mark_eraser">Borrar</string>
     <string name="mark_eraser_hint">Toca una marca para borrarla</string>
     <string name="mark_color">Color %1$d</string>

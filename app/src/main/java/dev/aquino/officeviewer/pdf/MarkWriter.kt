@@ -20,6 +20,11 @@ import kotlin.math.roundToInt
 /** El final del archivo, donde el estándar pide que esté `startxref`. */
 private const val TAIL = 1024
 
+/** Ancho máximo de línea de una nota nuestra. */
+private const val NOTE_WRAP = "OfficeViewerWrap"
+private const val NOTE_PADDING = 2f
+private val NOTE_LOOK = Regex("""([\d.]+) ([\d.]+) ([\d.]+) rg /\w+ ([\d.]+) Tf""")
+
 /** Distingue nuestras anotaciones de las de otros programas, que no se tocan. */
 private const val OWN_KEY = "OfficeViewerMark"
 
@@ -91,10 +96,22 @@ private fun readMark(annotation: COSDictionary, page: Int, space: PageSpace): Ma
     if (!annotation.containsKey(OWN_KEY)) return null
     fun spots(values: COSArray?) = values?.toFloatArray().orEmpty().toList().chunked(2)
         .filter { it.size == 2 }.map { (x, y) -> space.fromPdf(Spot(x, y)) }
+    val subtype = annotation.getNameAsString(COSName.SUBTYPE)
+    if (subtype == "FreeText") {
+        val look = NOTE_LOOK.find(annotation.getString(COSName.DA).orEmpty())?.groupValues ?: return null
+        val rgb = look.drop(1).take(3).fold(0) { value, channel ->
+            (value shl 8) or ((channel.toFloatOrNull() ?: 0f) * 255).roundToInt().coerceIn(0, 255)
+        }
+        // Otro programa puede haberla movido o corregido: valen su sitio y su texto actuales.
+        val corners = spots(annotation.getDictionaryObject(COSName.RECT) as? COSArray).takeIf { it.size == 2 } ?: return null
+        val text = annotation.getString(COSName.CONTENTS)?.replace("\r\n", "\n")?.replace('\r', '\n')
+        if (text.isNullOrBlank() || unwritable(text).isNotEmpty()) return null
+        val at = Spot(corners.minOf { it.x } + NOTE_PADDING, corners.minOf { it.y } + NOTE_PADDING)
+        return NoteMark(page, rgb, text, look[4].toFloatOrNull() ?: return null, at, annotation.getFloat(NOTE_WRAP, 500f))
+    }
     val color = (annotation.getDictionaryObject(COSName.C) as? COSArray)?.toFloatArray()
         ?.takeIf { it.size == 3 }
         ?.fold(0) { value, channel -> (value shl 8) or (channel * 255).roundToInt().coerceIn(0, 255) } ?: return null
-    val subtype = annotation.getNameAsString(COSName.SUBTYPE)
     if (subtype == "Ink") {
         val strokes = annotation.getDictionaryObject(COSName.getPDFName("InkList")) as? COSArray
         val points = spots(strokes?.takeIf { it.size() == 1 }?.getObject(0) as? COSArray).ifEmpty { return null }
@@ -166,7 +183,8 @@ private fun annotation(document: PDDocument, page: PDPage, mark: Mark): COSDicti
         setBoolean(OWN_KEY, true)
         setString(COSName.NM, UUID.randomUUID().toString())
         setInt(COSName.F, 4) // que también salga al imprimir
-        setItem(COSName.C, color)
+        // En una nota sería el color del fondo.
+        if (mark !is NoteMark) setItem(COSName.C, color)
     }
     val drawing = StringBuilder()
     val covered: List<Spot>
@@ -197,6 +215,27 @@ private fun annotation(document: PDDocument, page: PDPage, mark: Mark): COSDicti
                 }
             }
         }
+        is NoteMark -> {
+            val box = mark.bounds
+            covered = listOf(Spot(box.left, box.top), Spot(box.right, box.bottom)).map(space::toPdf)
+            margin = NOTE_PADDING
+            annotation.setItem(COSName.SUBTYPE, COSName.getPDFName("FreeText"))
+            annotation.setString(COSName.CONTENTS, mark.text)
+            annotation.setString(COSName.DA, "${color.operands()} rg /Helv ${number(mark.size)} Tf")
+            annotation.setItem(NOTE_WRAP, COSFloat(number(mark.wrap)))
+            if (page.rotation != 0) annotation.setInt(COSName.ROTATE, page.rotation)
+            // Las letras deben quedar derechas tal como se ve la página, aunque esté girada.
+            val zero = space.toPdf(Spot(0f, 0f))
+            val right = space.toPdf(Spot(1f, 0f)).let { Spot(it.x - zero.x, it.y - zero.y) }
+            val up = space.toPdf(Spot(0f, -1f)).let { Spot(it.x - zero.x, it.y - zero.y) }
+            drawing.append("BT ${color.operands()} rg /Helv ${number(mark.size)} Tf\n")
+            mark.lines.forEachIndexed { i, line ->
+                val start = space.toPdf(Spot(mark.at.x, mark.baseline(i)))
+                drawing.append(listOf(right.x, right.y, up.x, up.y, start.x, start.y).joinToString(" ", transform = ::number))
+                    .append(" Tm (").append(pdfText(line)).append(") Tj\n")
+            }
+            drawing.append("ET\n")
+        }
         is InkMark -> {
             covered = mark.points.map(space::toPdf)
             margin = mark.width
@@ -224,11 +263,30 @@ private fun annotation(document: PDDocument, page: PDPage, mark: Mark): COSDicti
         setItem(COSName.BBOX, bounds)
         // Multiplicar deja ver el texto a través del color.
         val multiply = COSDictionary().apply { setItem(COSName.BM, COSName.getPDFName("Multiply")) }
-        setItem(COSName.RESOURCES, dictionary("ExtGState", dictionary("Marca", multiply)))
+        val resources = if (mark is NoteMark) dictionary("Font", dictionary("Helv", helvetica()))
+        else dictionary("ExtGState", dictionary("Marca", multiply))
+        setItem(COSName.RESOURCES, resources)
         createOutputStream(COSName.FLATE_DECODE).use { it.write(drawing.toString().toByteArray(Charsets.US_ASCII)) }
     }
     annotation.setItem(COSName.AP, dictionary("N", appearance))
     return annotation
+}
+
+private fun helvetica() = COSDictionary().apply {
+    setItem(COSName.TYPE, COSName.FONT)
+    setItem(COSName.SUBTYPE, COSName.TYPE1)
+    setItem(COSName.BASE_FONT, COSName.getPDFName("Helvetica"))
+    setItem(COSName.ENCODING, COSName.WIN_ANSI_ENCODING)
+}
+
+/** Texto entre paréntesis dentro de un PDF; lo que no es ASCII, en octal. */
+private fun pdfText(line: String) = latinBytes(line).joinToString("") {
+    val code = it.toInt() and 0xFF
+    when {
+        code.toChar() in "()\\" -> "\\${code.toChar()}"
+        code in 32..126 -> code.toChar().toString()
+        else -> "\\" + code.toString(8).padStart(3, '0')
+    }
 }
 
 /** Pasa de la página como se ve (recortada y girada) a las coordenadas internas del PDF. */
