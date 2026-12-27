@@ -18,6 +18,11 @@ class NumberFormat(code: String, private val locale: Locale, private val date190
     private val sections = split(code).map(::Section)
     private val symbols = DecimalFormatSymbols.getInstance(locale)
 
+    val isDate get() = sections[0].isDate
+    val isPercent get() = sections[0].isPercent
+    val isGeneral = code.equals("General", ignoreCase = true)
+    val isText = code.trim() == "@"
+
     fun format(value: Double): String {
         val section = when {
             value < 0 && sections.size > 1 -> sections[1]
@@ -41,6 +46,10 @@ class NumberFormat(code: String, private val locale: Locale, private val date190
             .replace('.', symbols.decimalSeparator)
     }
 
+    /** Las 15 cifras que guarda Excel, sin ceros de más. */
+    fun exact(value: Double): String = BigDecimal(value).round(MathContext(15, RoundingMode.HALF_UP)).stripTrailingZeros()
+        .toPlainString().replace('.', symbols.decimalSeparator)
+
     private sealed interface Token {
         data class Literal(val text: String) : Token
         data class Digits(val pattern: String) : Token
@@ -52,7 +61,8 @@ class NumberFormat(code: String, private val locale: Locale, private val date190
 
     private inner class Section(code: String) {
         private val tokens = tokenize(code)
-        private val isDate = tokens.any { it is Token.Date || it is Token.Elapsed }
+        val isPercent = tokens.any { it == Token.Percent }
+        val isDate = tokens.any { it is Token.Date || it is Token.Elapsed }
         private val twelveHours = tokens.any { it is Token.Date && it.letters.startsWith("A") }
 
         fun format(value: Double): String {

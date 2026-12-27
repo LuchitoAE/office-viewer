@@ -1,5 +1,7 @@
 package dev.aquino.officeviewer.xlsx
 
+import java.util.Locale
+
 data class CellStyle(
     val bold: Boolean = false,
     val italic: Boolean = false,
@@ -18,38 +20,120 @@ data class CellStyle(
     enum class Align { START, CENTER, END }
 }
 
-/** [text] es lo que muestra Excel; [formula] la fórmula de la que sale, si la hay. */
-class SheetCell(val text: String, val style: CellStyle, val isNumber: Boolean = false, val formula: String? = null)
+/**
+ * [text] es lo que muestra Excel; [formula] la fórmula de la que sale, si la hay. [value] es un número,
+ * texto, booleano o [CellError]; null con fórmula significa que falta calcularla.
+ */
+class SheetCell(
+    val text: String,
+    val style: CellStyle,
+    val isNumber: Boolean = false,
+    val formula: String? = null,
+    val value: Any? = null,
+    /** Posición en `Workbook.formats`. */
+    val format: Int = 0,
+    /** Forma parte de una fórmula matricial, que solo se puede cambiar entera. */
+    val inArray: Boolean = false,
+    /** Escrita aquí, no solo recalculada. */
+    val edited: Boolean = false,
+)
 
-data class CellRange(val top: Int, val left: Int, val bottom: Int, val right: Int)
+data class CellRange(val top: Int, val left: Int, val bottom: Int, val right: Int) {
+    fun contains(row: Int, column: Int) = row in top..bottom && column in left..right
+}
+
+/** Aspecto y formato numérico de una celda. */
+class CellFormat(val style: CellStyle, val number: NumberFormat, val locked: Boolean = true)
+
+/** Formato que no estaba en el archivo: copia de [base] con otro formato numérico. */
+data class AddedFormat(val base: Int, val code: String, val id: Int?)
+
+class Table(val name: String, val range: CellRange, val headerRows: Int, val totalRows: Int, val columns: List<String>)
+
+/** Formatos de las celdas vacías, que no se guardan como celdas para no ocupar memoria. */
+class BlankFormats(
+    /** fila (20 bits), columna (14) y formato (20), en orden. */
+    private val cells: LongArray = LongArray(0),
+    private val rows: Map<Int, Int> = emptyMap(),
+    private val columns: Map<Int, Int> = emptyMap(),
+) {
+    fun at(row: Int, column: Int): Int {
+        val key = key(row, column, 0)
+        val found = cells.binarySearch(key).let { if (it >= 0) it else -it - 1 }
+        cells.getOrNull(found)?.takeIf { it shr 20 == key shr 20 }?.let { return (it and 0xFFFFF).toInt() }
+        return rows[row] ?: columns[column] ?: 0
+    }
+
+    companion object {
+        fun key(row: Int, column: Int, format: Int) = (row.toLong() shl 34) or (column.toLong() shl 20) or format.toLong()
+    }
+}
+
+/** Lo que no cambia al editar celdas. Medidas en píxeles de Excel (96 ppp); 0 es oculta. */
+class SheetLayout(
+    val columnWidths: Map<Int, Float> = emptyMap(),
+    val rowHeights: Map<Int, Float> = emptyMap(),
+    val defaultWidth: Float = 64f,
+    val defaultHeight: Float = 20f,
+    val merges: List<CellRange> = emptyList(),
+    val frozenRows: Int = 0,
+    val frozenColumns: Int = 0,
+    val blanks: BlankFormats = BlankFormats(),
+    val tables: List<Table> = emptyList(),
+    /** Cabeceras de tabla y tablas dinámicas: cambiarlas por separado daña el archivo. */
+    val fixed: List<CellRange> = emptyList(),
+    val protected: Boolean = false,
+)
 
 class Sheet(
     val name: String,
     /** Fila → columna → celda, ambas desde 0. */
     val rows: Map<Int, Map<Int, SheetCell>>,
-    /** Medidas en píxeles de Excel (96 ppp); 0 es oculta. */
-    private val columnWidths: Map<Int, Float>,
-    private val rowHeights: Map<Int, Float>,
-    private val defaultWidth: Float,
-    private val defaultHeight: Float,
-    val merges: List<CellRange>,
-    val frozenRows: Int,
-    val frozenColumns: Int,
+    val layout: SheetLayout,
+    val hidden: Boolean = false,
+    /** Dónde está dentro del archivo. */
+    val path: String = "",
+    /** Filas y columnas vacías que se ofrecen para escribir al final. */
+    private val spare: Boolean = false,
+    previous: Sheet? = null,
 ) {
-    val rowCount = maxOf((rows.keys.maxOrNull() ?: 0) + 1, merges.maxOfOrNull { it.bottom + 1 } ?: 0, frozenRows + 1)
-    val columnCount = maxOf(
+    val merges get() = layout.merges
+    val frozenRows get() = layout.frozenRows
+    val frozenColumns get() = layout.frozenColumns
+
+    val rowCount = (maxOf((rows.keys.maxOrNull() ?: 0) + 1, merges.maxOfOrNull { it.bottom + 1 } ?: 0, frozenRows + 1) +
+        if (spare) 30 else 0).coerceAtMost(MAX_ROW + 1)
+    val columnCount = (maxOf(
         (rows.values.maxOfOrNull { row -> row.keys.maxOrNull() ?: 0 } ?: 0) + 1,
         merges.maxOfOrNull { it.right + 1 } ?: 0,
         frozenColumns + 1,
-    )
+    ) + if (spare) 10 else 0).coerceAtMost(MAX_COLUMN + 1)
 
     /** Dónde empieza cada fila o columna; el último valor es el tamaño total. */
-    val rowStarts: DoubleArray = starts(rowCount) { rowHeights[it] ?: defaultHeight }
-    val columnStarts: DoubleArray = starts(columnCount) { columnWidths[it] ?: defaultWidth }
+    val rowStarts: DoubleArray = previous?.rowStarts?.takeIf { it.size == rowCount + 1 }
+        ?: starts(rowCount) { layout.rowHeights[it] ?: layout.defaultHeight }
+    val columnStarts: DoubleArray = previous?.columnStarts?.takeIf { it.size == columnCount + 1 }
+        ?: starts(columnCount) { layout.columnWidths[it] ?: layout.defaultWidth }
+
+    fun cell(row: Int, column: Int): SheetCell? = rows[row]?.get(column)
+
+    fun formatAt(row: Int, column: Int): Int = cell(row, column)?.format ?: layout.blanks.at(row, column)
 
     /** Celdas tapadas por una combinada, que no se dibujan. */
-    fun mergeAt(row: Int, column: Int): CellRange? =
-        merges.find { row in it.top..it.bottom && column in it.left..it.right }
+    fun mergeAt(row: Int, column: Int): CellRange? = merges.find { it.contains(row, column) }
+
+    fun withSpare(spare: Boolean) = if (spare == this.spare) this else Sheet(name, rows, layout, hidden, path, spare)
+
+    /** Null quita la celda. */
+    fun with(changes: Map<CellPos, SheetCell?>): Sheet {
+        val all = HashMap(rows)
+        changes.entries.groupBy { it.key.row }.forEach { (row, cells) ->
+            val copy = HashMap(all[row].orEmpty())
+            cells.forEach { (at, cell) -> if (cell == null) copy.remove(at.column) else copy[at.column] = cell }
+            if (copy.isEmpty()) all.remove(row) else all[row] = copy
+        }
+        return Sheet(name, all, layout, hidden, path, spare, previous = this)
+    }
 
     private fun starts(count: Int, size: (Int) -> Float): DoubleArray {
         val out = DoubleArray(count + 1)
@@ -60,7 +144,42 @@ class Sheet(
 
 data class CellMatch(val sheet: Int, val row: Int, val column: Int)
 
-class Workbook(val sheets: List<Sheet>) {
+class Workbook(
+    /** También las hojas ocultas, que pueden alimentar fórmulas. */
+    val all: List<Sheet>,
+    val formats: List<CellFormat> = emptyList(),
+    val added: List<AddedFormat> = emptyList(),
+    /** Nombre en mayúsculas → fórmula. Los propios de una hoja llevan delante su posición y `!`. */
+    val names: Map<String, String> = emptyMap(),
+    val locale: Locale = Locale.getDefault(),
+    val date1904: Boolean = false,
+) {
+    val sheets = all.filter { !it.hidden }
+
+    /** Alguna fórmula viene sin resultado. */
+    val hasPending get() = all.any { sheet -> sheet.rows.values.any { row -> row.values.any { it.formula != null && it.value == null } } }
+
+    fun cell(at: CellPos) = all[at.sheet].cell(at.row, at.column)
+
+    fun with(changes: Map<CellPos, SheetCell?>): Workbook {
+        val bySheet = changes.entries.groupBy { it.key.sheet }
+        return copy(all.mapIndexed { i, sheet -> bySheet[i]?.let { cells -> sheet.with(cells.associate { it.key to it.value }) } ?: sheet })
+    }
+
+    fun withSpare(spare: Boolean) = copy(all.map { it.withSpare(spare) })
+
+    /** El formato [base] con otro formato numérico, y el libro que lo contiene. */
+    fun withFormat(base: Int, code: String, id: Int?): Pair<Workbook, Int> {
+        val wanted = AddedFormat(base, code, id)
+        val original = formats.size - added.size
+        added.indexOf(wanted).takeIf { it >= 0 }?.let { return this to original + it }
+        val from = formats.getOrNull(base) ?: CellFormat(CellStyle(), NumberFormat("General", locale))
+        val new = CellFormat(from.style, NumberFormat(code, locale, date1904), from.locked)
+        return Workbook(all, formats + new, added + wanted, names, locale, date1904) to formats.size
+    }
+
+    private fun copy(all: List<Sheet>) = Workbook(all, formats, added, names, locale, date1904)
+
     fun find(query: String): List<CellMatch> {
         val wanted = query.trim()
         if (wanted.isEmpty()) return emptyList()

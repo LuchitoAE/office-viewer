@@ -52,7 +52,7 @@ class XlsxReaderTest {
     fun readsValuesTextsAndStyles() {
         val book = read(
             """<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c t="inlineStr"><is><t>dentro</t></is></c></row>
-            <row r="3"><c r="B3" s="1"><f>SUM(1,2)</f><v>3</v></c><c r="C3"><f>A1</f></c><c r="D3" t="e"><v>#N/A</v></c></row></sheetData>""",
+            <row r="3"><c r="B3" s="1"><f>SUM(1,2)</f><v>3</v></c><c r="C3"><f>A1</f></c><c r="D3" t="e"><v>#N/A</v></c><c r="E3"><f>A1</f><v></v></c></row></sheetData>""",
         )
         assertEquals(listOf("Datos"), book.sheets.map { it.name })
         val rows = book.sheets.single().rows
@@ -63,6 +63,7 @@ class XlsxReaderTest {
         assertEquals(CellStyle(bold = true, color = 0xFFFFFF, fill = 0x204060), sum.style)
         assertEquals("=A1", rows[2]!![2]!!.text)
         assertEquals("#N/A", rows[2]!![3]!!.text)
+        assertEquals("=A1", rows[2]!![4]!!.text)
         assertNull(rows[1])
     }
 

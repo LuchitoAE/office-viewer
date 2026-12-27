@@ -20,13 +20,15 @@ private const val STRICT_REL = "http://purl.oclc.org/ooxml/officeDocument/relati
  * recalcular las fórmulas: así nunca difieren de lo que vio quien lo guardó.
  */
 class XlsxReader(private val zip: ZipFile, private val locale: Locale) {
-    private class Format(val style: CellStyle, val number: NumberFormat)
-
-    private var formats = emptyList<Format>()
+    private var formats = emptyList<CellFormat>()
     private var strings = emptyList<String>()
 
+    fun mainPart(): String = relationships("").values.firstOrNull { it.type == "officeDocument" }?.target ?: "xl/workbook.xml"
+
+    fun stylesPart(): String? = relationships(mainPart()).values.firstOrNull { it.type == "styles" }?.target
+
     fun read(): Workbook {
-        val main = relationships("").values.firstOrNull { it.type == "officeDocument" }?.target ?: "xl/workbook.xml"
+        val main = mainPart()
         val book = xml(main) ?: error("No es un libro de Excel")
         val related = relationships(main)
         fun part(type: String) = related.values.firstOrNull { it.type == type }?.target
@@ -34,15 +36,23 @@ class XlsxReader(private val zip: ZipFile, private val locale: Locale) {
         val theme = part("theme")?.let(::xml)?.let(::themeColors).orEmpty()
         formats = part("styles")?.let(::xml)?.let { readFormats(it, theme, date1904) }.orEmpty()
         strings = part("sharedStrings")?.let(::readStrings).orEmpty()
-        val sheets = book.kid("sheets")?.kids("sheet").orEmpty()
-            .filter { it.getAttribute("state").let { state -> state.isEmpty() || state == "visible" } }
-            .mapNotNull { sheet ->
-                val id = sheet.getAttributeNS(REL, "id").ifEmpty { sheet.getAttributeNS(STRICT_REL, "id") }
-                // Las hojas que solo son un gráfico no tienen celdas.
-                related[id]?.takeIf { it.type == "worksheet" }?.let { readSheet(it.target, sheet.getAttribute("name")) }
+        // La posición en el archivo de cada hoja leída: los gráficos sueltos no tienen celdas.
+        val positions = ArrayList<Int>()
+        val sheets = book.kid("sheets")?.kids("sheet").orEmpty().mapIndexedNotNull { index, sheet ->
+            val id = sheet.getAttributeNS(REL, "id").ifEmpty { sheet.getAttributeNS(STRICT_REL, "id") }
+            val hidden = sheet.getAttribute("state").let { it.isNotEmpty() && it != "visible" }
+            related[id]?.takeIf { it.type == "worksheet" }?.let {
+                positions += index
+                readSheet(it.target, sheet.getAttribute("name"), hidden)
             }
-        check(sheets.isNotEmpty()) { "El libro no tiene hojas con celdas" }
-        return Workbook(sheets)
+        }
+        check(sheets.any { !it.hidden }) { "El libro no tiene hojas con celdas" }
+        val names = HashMap<String, String>()
+        book.kid("definedNames")?.kids("definedName").orEmpty().forEach {
+            val sheet = it.getAttribute("localSheetId").toIntOrNull()?.let { local -> "${positions.indexOf(local)}!" }.orEmpty()
+            names[sheet + it.getAttribute("name").uppercase()] = it.textContent
+        }
+        return Workbook(sheets, formats, names = names, locale = locale, date1904 = date1904)
     }
 
     private fun readStrings(path: String): List<String> {
@@ -68,7 +78,7 @@ class XlsxReader(private val zip: ZipFile, private val locale: Locale) {
         return out
     }
 
-    private fun readSheet(path: String, name: String): Sheet {
+    private fun readSheet(path: String, name: String, hidden: Boolean): Sheet {
         val rows = HashMap<Int, HashMap<Int, SheetCell>>()
         val widths = HashMap<Int, Float>()
         val heights = HashMap<Int, Float>()
@@ -77,6 +87,13 @@ class XlsxReader(private val zip: ZipFile, private val locale: Locale) {
         var defaultHeight = 20f
         var frozenRows = 0
         var frozenColumns = 0
+        var protected = false
+        val columnFormats = HashMap<Int, Int>()
+        val rowFormats = HashMap<Int, Int>()
+        var blanks = LongArray(64)
+        var blankCount = 0
+        val arrays = ArrayList<Pair<CellRange, String>>()
+        val shared = HashMap<String, Triple<Int, Int, String>>()
         sax(path, object : TextHandler() {
             private var row = -1
             private var column = -1
@@ -84,6 +101,9 @@ class XlsxReader(private val zip: ZipFile, private val locale: Locale) {
             private var style = 0
             private var value: String? = null
             private var formula: String? = null
+            private var formulaType = ""
+            private var formulaRange: String? = null
+            private var sharedIndex: String? = null
             private val inline = StringBuilder()
 
             override fun start(name: String, attributes: Attributes) {
@@ -102,6 +122,7 @@ class XlsxReader(private val zip: ZipFile, private val locale: Locale) {
                         val first = attribute("min")?.toIntOrNull() ?: return
                         // Un rango hasta la última columna (XFD) solo da formato a lo vacío.
                         val last = minOf(attribute("max")?.toIntOrNull() ?: return, first + 1000)
+                        number("style")?.toInt()?.takeIf { it != 0 }?.let { for (i in first - 1 until last) columnFormats[i] = it }
                         val width = if (attribute("hidden").isOn()) 0f else columnPixels(number("width") ?: return)
                         for (i in first - 1 until last) widths[i] = width
                     }
@@ -109,7 +130,8 @@ class XlsxReader(private val zip: ZipFile, private val locale: Locale) {
                         row = attribute("r")?.toIntOrNull()?.minus(1) ?: (row + 1)
                         column = -1
                         if (attribute("hidden").isOn()) heights[row] = 0f
-                        else number("ht")?.let { heights[row] = it * 4 / 3 }
+                        if (attribute("customFormat").isOn()) number("s")?.let { rowFormats[row] = it.toInt() }
+                        if (!attribute("hidden").isOn()) number("ht")?.let { heights[row] = it * 4 / 3 }
                     }
                     "c" -> {
                         val reference = attribute("r")?.let(::parseReference)
@@ -120,44 +142,101 @@ class XlsxReader(private val zip: ZipFile, private val locale: Locale) {
                         formula = null
                         inline.setLength(0)
                     }
-                    "mergeCell" -> attribute("ref")?.split(':')?.mapNotNull(::parseReference)?.takeIf { it.size == 2 }
-                        ?.let { (a, b) -> merges += CellRange(a.first, a.second, b.first, b.second) }
+                    "f" -> {
+                        formulaType = attribute("t").orEmpty()
+                        formulaRange = attribute("ref")
+                        sharedIndex = attribute("si")
+                    }
+                    "sheetProtection" -> protected = attribute("sheet").isOn()
+                    "mergeCell" -> attribute("ref")?.takeIf { ':' in it }?.let(::parseRange)?.let { merges += it }
                 }
             }
 
             override fun end(name: String, text: String) {
                 when (name) {
                     "v" -> value = text
-                    "f" -> formula = text.ifEmpty { null }
+                    "f" -> formula = readFormula(text)
                     "t" -> inline.append(text)
                     "c" -> cell()?.let { rows.getOrPut(row) { HashMap() }[column] = it }
                 }
             }
 
+            /** Una fórmula repetida se escribe una vez; el resto de celdas solo dicen cuál es. */
+            private fun readFormula(text: String): String? {
+                val index = sharedIndex
+                if (formulaType == "array") formulaRange?.let(::parseRange)?.let { arrays += it to text }
+                if (formulaType != "shared" || index == null) return text.ifEmpty { null }
+                if (text.isNotEmpty()) { shared[index] = Triple(row, column, text); return text }
+                val (fromRow, fromColumn, master) = shared[index] ?: return null
+                return runCatching { shiftFormula(master, row - fromRow, column - fromColumn) }.getOrNull()
+            }
+
             private fun cell(): SheetCell? {
                 val format = formats.getOrNull(style)
                 val look = format?.style ?: CellStyle()
-                val raw = value
+                // Un resultado en blanco solo es tal si es texto; si no, es que falta.
+                val raw = value?.takeIf { it.isNotEmpty() || type == "str" || type == "s" }
                 val number = if (type.isEmpty() || type == "n") raw?.toDoubleOrNull() else null
-                val text = when {
-                    number != null -> (format?.number ?: general).format(number)
+                val content: Any? = when {
+                    raw == null && type != "inlineStr" -> null
+                    number != null -> number
                     type == "s" -> raw?.toIntOrNull()?.let(strings::getOrNull).orEmpty()
                     type == "inlineStr" -> inline.toString()
-                    type == "b" -> if (raw == "1") "VERDADERO" else "FALSO"
-                    // Algunos programas guardan la fórmula sin su resultado.
-                    raw == null && formula != null -> "=$formula"
+                    type == "b" -> raw == "1"
+                    type == "e" -> CellError(raw.orEmpty())
                     else -> raw.orEmpty()
                 }
-                if (text.isEmpty() && look.fill == null && !look.bordered) return null
-                return SheetCell(text, look, number != null, formula)
+                // Algunos programas guardan la fórmula sin su resultado.
+                val text = shownText(content, formula, format?.number ?: general)
+                if (content == null && formula == null && look.fill == null && !look.bordered) {
+                    if (style != 0) {
+                        if (blankCount == blanks.size) blanks = blanks.copyOf(blankCount * 2)
+                        blanks[blankCount++] = BlankFormats.key(row, column, style)
+                    }
+                    return null
+                }
+                return SheetCell(text, look, number != null, formula, content, style)
             }
         })
-        return Sheet(name, rows, widths, heights, defaultWidth, defaultHeight, merges, frozenRows, frozenColumns)
+        arrays.forEach { (range, formula) ->
+            // Si falta el resultado, las demás celdas de la matriz ni siquiera aparecen con contenido.
+            if ((range.bottom - range.top + 1L) * (range.right - range.left + 1) > 100_000) return@forEach
+            for (row in range.top..range.bottom) for (column in range.left..range.right) {
+                val cells = rows.getOrPut(row) { HashMap() }
+                val cell = cells[column]
+                val text = if (cell?.value == null) shownText(null, formula, general) else cell.text
+                cells[column] = SheetCell(
+                    text, cell?.style ?: CellStyle(), cell?.isNumber == true, formula, cell?.value, cell?.format ?: 0, inArray = true,
+                )
+            }
+        }
+        val related = relationships(path).values
+        val tables = related.filter { it.type == "table" }.mapNotNull { xml(it.target) }.mapNotNull { table ->
+            Table(
+                table.getAttribute("displayName").ifEmpty { table.getAttribute("name") },
+                parseRange(table.getAttribute("ref")) ?: return@mapNotNull null,
+                table.getAttribute("headerRowCount").toIntOrNull() ?: 1,
+                table.getAttribute("totalsRowCount").toIntOrNull() ?: 0,
+                table.kid("tableColumns")?.kids("tableColumn").orEmpty().map { it.getAttribute("name") },
+            )
+        }
+        val pivots = related.filter { it.type == "pivotTable" }
+            .mapNotNull { pivot -> xml(pivot.target)?.kid("location")?.getAttribute("ref")?.let(::parseRange) }
+        val headers = tables.filter { it.headerRows > 0 }.map { it.range.copy(bottom = it.range.top + it.headerRows - 1) }
+        val sorted = blanks.copyOf(blankCount).apply { sort() }
+        return Sheet(
+            name, rows,
+            SheetLayout(
+                widths, heights, defaultWidth, defaultHeight, merges, frozenRows, frozenColumns,
+                BlankFormats(sorted, rowFormats, columnFormats), tables, headers + pivots, protected,
+            ),
+            hidden, path,
+        )
     }
 
     private val general = NumberFormat("General", locale)
 
-    private fun readFormats(styles: Element, theme: List<Int>, date1904: Boolean): List<Format> {
+    private fun readFormats(styles: Element, theme: List<Int>, date1904: Boolean): List<CellFormat> {
         val codes = styles.kid("numFmts")?.kids("numFmt").orEmpty()
             .associate { it.getAttribute("numFmtId").toIntOrNull() to it.getAttribute("formatCode") }
         val fonts = styles.kid("fonts")?.kids("font").orEmpty()
@@ -171,7 +250,7 @@ class XlsxReader(private val zip: ZipFile, private val locale: Locale) {
             val pattern = fills.at(xf, "fillId")?.kid("patternFill")?.takeIf { it.getAttribute("patternType") == "solid" }
             val alignment = xf.kid("alignment")
             val formatId = xf.getAttribute("numFmtId").toIntOrNull() ?: 0
-            Format(
+            CellFormat(
                 CellStyle(
                     bold = has("b"), italic = has("i"), underline = has("u"), strike = has("strike"),
                     color = font?.kid("color")?.let { color(it, theme) },
@@ -196,6 +275,7 @@ class XlsxReader(private val zip: ZipFile, private val locale: Locale) {
                     val code = codes[formatId] ?: NumberFormat.builtin(formatId, locale) ?: "General"
                     NumberFormat(code, locale, date1904)
                 },
+                locked = xf.kid("protection")?.getAttribute("locked") !in listOf("0", "false"),
             )
         }
     }
@@ -285,13 +365,31 @@ class XlsxReader(private val zip: ZipFile, private val locale: Locale) {
         fun read(file: File, locale: Locale = Locale.getDefault()): Workbook =
             ZipFile(file).use { XlsxReader(it, locale).read() }
 
+        fun hasStyles(file: File): Boolean = ZipFile(file).use { zip ->
+            XlsxReader(zip, Locale.ROOT).stylesPart()?.let(zip::getEntry) != null
+        }
+
         /** "B12" → (11, 1). */
-        private fun parseReference(reference: String): Pair<Int, Int>? {
+        fun parseReference(reference: String): Pair<Int, Int>? {
             var column = 0
             var i = 0
             while (i < reference.length && reference[i] in 'A'..'Z') column = column * 26 + (reference[i++] - 'A' + 1)
             val row = reference.substring(i).toIntOrNull() ?: return null
             return if (column == 0 || column > 16_384 || row !in 1..1_048_576) null else row - 1 to column - 1
+        }
+
+        fun parseRange(range: String): CellRange? {
+            val ends = range.split(':').map { parseReference(it.replace("$", "")) ?: return null }
+            return CellRange(ends.first().first, ends.first().second, ends.last().first, ends.last().second)
+        }
+
+        /** Lo que se ve de [value]; sin él, la fórmula pendiente de calcular. */
+        fun shownText(value: Any?, formula: String?, format: NumberFormat): String = when (value) {
+            null -> formula?.let { "=${readableFormula(it)}" }.orEmpty()
+            is Double -> format.format(value)
+            is Boolean -> if (value) "VERDADERO" else "FALSO"
+            is CellError -> value.code
+            else -> value.toString()
         }
 
         /** Excel mide el ancho en caracteres de 7 píxeles, más 5 de margen. */

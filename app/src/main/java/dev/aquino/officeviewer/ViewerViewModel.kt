@@ -21,7 +21,7 @@ import dev.aquino.officeviewer.docx.Docx
 import dev.aquino.officeviewer.docx.WordContent
 import dev.aquino.officeviewer.pdf.liftMarks
 import dev.aquino.officeviewer.pdf.writeMarks
-import dev.aquino.officeviewer.xlsx.Workbook
+import dev.aquino.officeviewer.xlsx.Recalculator
 import dev.aquino.officeviewer.xlsx.XlsxReader
 import java.io.File
 import java.io.IOException
@@ -66,8 +66,9 @@ sealed interface OpenDocument : AutoCloseable {
         override fun close() = Unit
     }
 
-    class Excel(val workbook: Workbook) : OpenDocument {
-        override fun close() = Unit
+    class Excel(val session: ExcelSession) : OpenDocument {
+        override val unsaved get() = session.unsaved
+        override fun close() = session.close()
     }
 }
 
@@ -135,7 +136,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                 val document = when (type) {
                     DocumentType.PDF -> openPdf(uri, password)
                     DocumentType.WORD -> OpenDocument.Word(WordSession(readFile(uri) { WordContent(Docx.read(it)) }))
-                    DocumentType.EXCEL -> OpenDocument.Excel(readFile(uri) { XlsxReader.read(it) })
+                    DocumentType.EXCEL -> openExcel(uri)
                 }
                 replaceState(ViewerState.Ready(document, uri, name))
                 val key = uri.toString()
@@ -186,6 +187,24 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private suspend fun openExcel(uri: Uri): OpenDocument.Excel {
+        val source = withContext(Dispatchers.IO) { File.createTempFile("book", null, getApplication<Application>().cacheDir) }
+        var opened = false
+        try {
+            val workbook = readFile(uri) {
+                it.copyTo(source, overwrite = true)
+                XlsxReader.read(it)
+            }
+            // Los libros que no vienen de Excel pueden traer las fórmulas sin su resultado.
+            val completed = withContext(Dispatchers.Default) {
+                if (workbook.hasPending) Recalculator(workbook).complete(workbook) else emptyMap()
+            }
+            return OpenDocument.Excel(ExcelSession(workbook, source, viewModelScope, completed = completed)).also { opened = true }
+        } finally {
+            if (!opened) source.delete()
+        }
+    }
+
     fun close() = unlessUnsaved {
         loadJob?.cancel()
         replaceState(ViewerState.Empty)
@@ -197,6 +216,14 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
             file.writeBytes(bytes);
             { document.session.onSaved(body) }
         }
+
+    /** Lo que esté a medio escribir en una celda se da por bueno antes de guardar. */
+    fun saveExcel(document: OpenDocument.Excel, uri: Uri) = document.session.commit {
+        saveCopy(document, document.session, DocumentType.EXCEL, uri) { file ->
+            document.session.write(file);
+            { document.session.onSaved() }
+        }
+    }
 
     fun savePdf(document: OpenDocument.Pdf, uri: Uri) {
         // Se vuelve a leer en cada guardado, así que no puede machacarse.

@@ -33,6 +33,16 @@
     <string name="edit_bullets">Viñetas</string>
     <string name="edit_undo">Deshacer</string>
     <string name="edit_redo">Rehacer</string>
+    <string name="cell_hint">Toca una celda para escribir en ella</string>
+    <string name="cell_content">Contenido de la celda</string>
+    <string name="cell_accept">Aceptar y bajar</string>
+    <string name="keyboard_digits">Teclado numérico</string>
+    <string name="keyboard_letters">Teclado de letras</string>
+    <string name="cell_bad_formula">No entiendo esta fórmula, o usa una función que aún no sé calcular.</string>
+    <string name="cell_circular">Esta fórmula depende de sí misma.</string>
+    <string name="cell_array">Forma parte de una fórmula de varias celdas y no se puede cambiar aquí.</string>
+    <string name="cell_fixed">Los títulos de tabla y las tablas dinámicas no se pueden cambiar aquí.</string>
+    <string name="cell_protected">Quien hizo este archivo protegió esta celda.</string>
     <string name="mark_title">Anotar</string>
     <string name="mark_done">Terminar de anotar</string>
     <string name="mark_area">Página: un dedo marca, dos dedos mueven y amplían</string>

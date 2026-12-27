@@ -1,6 +1,9 @@
 package dev.aquino.officeviewer
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberScrollable2DState
@@ -16,11 +19,15 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
@@ -35,11 +42,15 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -48,11 +59,18 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
@@ -60,6 +78,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -68,12 +89,13 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.aquino.officeviewer.xlsx.CellMatch
+import dev.aquino.officeviewer.xlsx.CellPos
 import dev.aquino.officeviewer.xlsx.CellRange
 import dev.aquino.officeviewer.xlsx.CellStyle
 import dev.aquino.officeviewer.xlsx.Sheet
 import dev.aquino.officeviewer.xlsx.SheetCell
-import dev.aquino.officeviewer.xlsx.Workbook
 import dev.aquino.officeviewer.xlsx.columnName
+import dev.aquino.officeviewer.xlsx.readableFormula
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
@@ -86,12 +108,26 @@ private const val SPILL_COLUMNS = 30
 @OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
 fun SheetScreen(
-    workbook: Workbook,
+    session: ExcelSession,
     name: String,
     lastPosition: () -> ReadingPosition?,
     onPositionChange: (ReadingPosition) -> Unit,
     onOpenOther: () -> Unit,
+    onSave: (Uri) -> Unit,
 ) {
+    val workbook = session.workbook
+    val currentOnPositionChange by rememberUpdatedState(onPositionChange)
+    val chooseCopy = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DocumentType.EXCEL.mime)) {
+        it?.let(onSave)
+    }
+    val suffix = stringResource(R.string.save_copy_suffix)
+    // Se pregunta dónde guardar solo cuando lo escrito ya está aceptado.
+    val save = {
+        session.commit {
+            val copy = session.copy
+            if (copy != null) onSave(copy) else chooseCopy.launch(copyName(name, suffix, DocumentType.EXCEL.extension))
+        }
+    }
     val initial = remember { lastPosition()?.takeIf { it.page < workbook.sheets.size } }
     var sheetIndex by rememberSaveable { mutableIntStateOf(initial?.page ?: 0) }
     val sheet = workbook.sheets[sheetIndex]
@@ -99,7 +135,11 @@ fun SheetScreen(
     var scroll by remember { mutableStateOf(initial?.let { Offset(it.x, it.y) } ?: Offset.Zero) }
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }
     var size by remember { mutableStateOf(IntSize.Zero) }
-    var selected by remember(sheetIndex) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var viewed by remember(sheetIndex) { mutableStateOf<Pair<Int, Int>?>(null) }
+    // Las fórmulas cuentan también las hojas ocultas.
+    val position = workbook.all.indexOf(sheet)
+    val active = session.active
+    val selected = if (session.editing) active?.takeIf { it.sheet == position }?.let { it.row to it.column } else viewed
     val density = LocalDensity.current.density
     val grid = Grid(sheet, scroll, density * zoom, density, size)
 
@@ -120,9 +160,10 @@ fun SheetScreen(
     }
 
     BackHandler(enabled = searching) { searching = false }
+    BackHandler(enabled = session.editing) { session.stopEditing() }
 
     LaunchedEffect(Unit) {
-        snapshotFlow { ReadingPosition(sheetIndex, scroll.x, scroll.y) }.debounce(300).collect { onPositionChange(it) }
+        snapshotFlow { ReadingPosition(sheetIndex, scroll.x, scroll.y) }.debounce(300).collect { currentOnPositionChange(it) }
     }
     LaunchedEffect(searching, query) {
         matches = null
@@ -135,9 +176,15 @@ fun SheetScreen(
     LaunchedEffect(matches, current) {
         val match = matches.orEmpty().getOrNull(current) ?: return@LaunchedEffect
         show(match.sheet)
-        selected = match.row to match.column
+        viewed = match.row to match.column
         val target = Grid(workbook.sheets[match.sheet], scroll, density * zoom, density, size)
         scroll = target.scrollTo(match.row, match.column)
+    }
+
+    // Al bajar de celda, o al abrirse el teclado, la que se edita debe seguir a la vista.
+    LaunchedEffect(active, size, session.editing) {
+        if (!session.editing || active == null || active.sheet != position || size == IntSize.Zero) return@LaunchedEffect
+        scroll = Grid(session.workbook.all[position], scroll, density * zoom, density, size).scrollTo(active.row, active.column)
     }
 
     Scaffold(
@@ -151,22 +198,44 @@ fun SheetScreen(
                     onNext = { step(1) },
                     onClose = { searching = false },
                 )
+            } else if (session.editing) {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.edit_title)) },
+                    navigationIcon = {
+                        IconButton(onClick = session::stopEditing) {
+                            Icon(painterResource(R.drawable.ic_check), stringResource(R.string.edit_done))
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = session::undo, enabled = session.canUndo) {
+                            Icon(painterResource(R.drawable.ic_undo), stringResource(R.string.edit_undo))
+                        }
+                        IconButton(onClick = session::redo, enabled = session.canRedo) {
+                            Icon(painterResource(R.drawable.ic_redo), stringResource(R.string.edit_redo))
+                        }
+                        SaveButton(session, save)
+                    },
+                )
             } else {
                 TopAppBar(
                     title = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     actions = {
+                        IconButton(onClick = session::startEditing) {
+                            Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.edit))
+                        }
                         IconButton(onClick = { searching = true }) {
                             Icon(painterResource(R.drawable.ic_search), stringResource(R.string.search))
                         }
-                        TextButton(onClick = onOpenOther) { Text(stringResource(R.string.open_other)) }
+                        if (session.unsaved) SaveButton(session, save)
+                        else TextButton(onClick = onOpenOther) { Text(stringResource(R.string.open_other)) }
                     },
                 )
             }
         },
         bottomBar = {
             Surface {
-                Column(Modifier.navigationBarsPadding()) {
-                    selected?.let { (row, column) -> CellDetail(row, column, sheet.rows[row]?.get(column)) }
+                Column(Modifier.imePadding().navigationBarsPadding()) {
+                    if (session.editing) CellEditor(session) else selected?.let { (row, column) -> CellDetail(row, column, sheet.rows[row]?.get(column)) }
                     if (workbook.sheets.size > 1) {
                         SecondaryScrollableTabRow(sheetIndex, edgePadding = 8.dp) {
                             workbook.sheets.forEachIndexed { index, it ->
@@ -211,7 +280,9 @@ fun SheetScreen(
                 .scrollable2D(scrollState)
                 .pointerInput(sheet) {
                     detectTapGestures { point ->
-                        selected = Grid(sheet, scroll, density * zoom, density, size).cellAt(point)
+                        val cell = Grid(sheet, scroll, density * zoom, density, size).cellAt(point)
+                        if (!session.editing) viewed = cell
+                        else cell?.let { (row, column) -> session.tap(CellPos(position, row, column)) }
                     }
                 }
                 .semantics { contentDescription = description },
@@ -219,6 +290,55 @@ fun SheetScreen(
             SheetPainter(this, grid, measurer, colors, found, selected).draw()
         }
     }
+}
+
+/** Campo para escribir en la celda activa. */
+@Composable
+private fun CellEditor(session: ExcelSession) {
+    if (session.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    val active = session.active
+    if (active == null) {
+        Text(stringResource(R.string.cell_hint), Modifier.padding(16.dp))
+        return
+    }
+    val focus = remember { FocusRequester() }
+    var digits by rememberSaveable { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            columnName(active.column) + (active.row + 1),
+            Modifier.padding(end = 12.dp),
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Bold,
+        )
+        val label = stringResource(R.string.cell_content)
+        OutlinedTextField(
+            value = session.input,
+            onValueChange = session::onInputChange,
+            modifier = Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = label }
+                .onPreviewKeyEvent { event ->
+                    val enter = event.key == Key.Enter && !event.isShiftPressed
+                    if (enter && event.type == KeyEventType.KeyDown) session.next()
+                    enter
+                },
+            readOnly = session.blocked,
+            isError = session.problem != null,
+            supportingText = session.problem?.let { { Text(stringResource(it)) } },
+            maxLines = 3,
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = false, imeAction = ImeAction.Next,
+                keyboardType = if (digits) KeyboardType.Decimal else KeyboardType.Text,
+            ),
+            keyboardActions = KeyboardActions(onNext = { session.next() }),
+        )
+        val change = stringResource(if (digits) R.string.keyboard_letters else R.string.keyboard_digits)
+        TextButton(onClick = { digits = !digits }, Modifier.semantics { contentDescription = change }) {
+            Text(if (digits) "ABC" else "123", Modifier.clearAndSetSemantics {})
+        }
+        IconButton(onClick = session::next, enabled = !session.busy) {
+            Icon(painterResource(R.drawable.ic_check), stringResource(R.string.cell_accept))
+        }
+    }
+    LaunchedEffect(active) { if (!session.blocked) focus.requestFocus() }
 }
 
 /** Contenido completo de la celda tocada, y la fórmula de la que sale. */
@@ -239,7 +359,7 @@ private fun CellDetail(row: Int, column: Int, cell: SheetCell?) {
                 Text(cell?.text.orEmpty())
                 cell?.formula?.let {
                     Text(
-                        "=$it",
+                        "=${readableFormula(it)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

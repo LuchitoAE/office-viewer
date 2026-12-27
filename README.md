@@ -7,6 +7,7 @@ App Android nativa para leer y editar documentos en el teléfono, sin anuncios n
 - Word adaptado al ancho de la pantalla: estilos, listas, tablas, imágenes y enlaces; pellizca para cambiar el tamaño
 - Anotaciones en PDF: resaltar, subrayar, dibujar y borrar; siempre en una copia, y visibles en otros programas
 - Edición básica de Word: texto, negrita, cursiva, subrayado y viñetas; siempre se guarda en una copia
+- Edición de celdas en Excel con recálculo de fórmulas (nombres de función en español o inglés); siempre en una copia
 - Excel con sus formatos, filas y columnas inmovilizadas y celdas combinadas; toca una celda para ver su contenido y su fórmula
 - En PDF, la búsqueda y las contraseñas requieren Android 11 o superior, según las actualizaciones del sistema
 - Tema claro y oscuro

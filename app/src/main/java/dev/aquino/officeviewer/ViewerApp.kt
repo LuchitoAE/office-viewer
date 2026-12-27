@@ -87,7 +87,14 @@ fun ViewerApp(viewModel: ViewerViewModel, updates: UpdateViewModel) {
                             onSave = { viewModel.saveWord(document, it) },
                         )
                     is OpenDocument.Excel ->
-                        SheetScreen(document.workbook, state.name, lastPosition, savePosition, pickDocument)
+                        SheetScreen(
+                            session = document.session,
+                            name = state.name,
+                            lastPosition = lastPosition,
+                            onPositionChange = savePosition,
+                            onOpenOther = pickDocument,
+                            onSave = { viewModel.saveExcel(document, it) },
+                        )
                 }
             }
         } else {
