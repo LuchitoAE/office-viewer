@@ -1,6 +1,6 @@
 # Office Viewer
 
-App Android nativa para leer y editar documentos en el teléfono, sin anuncios ni nube. Abre PDF, Word (.docx) y Excel (.xlsx).
+App Android nativa para leer y editar documentos en el teléfono, sin anuncios ni nube. Abre PDF, Word (.docx), Excel (.xlsx) y PowerPoint (.pptx).
 
 - Recientes y última posición de lectura
 - Búsqueda de texto
@@ -9,6 +9,7 @@ App Android nativa para leer y editar documentos en el teléfono, sin anuncios n
 - Edición de Word: texto, títulos, tamaño, colores, alineación, listas, tablas y reemplazar; siempre se guarda en una copia
 - Edición de celdas en Excel con recálculo de fórmulas (nombres de función en español o inglés); siempre en una copia
 - Excel con sus formatos, filas y columnas inmovilizadas y celdas combinadas; toca una celda para ver su contenido y su fórmula
+- PowerPoint con sus diseños, figuras, tablas, imágenes, SmartArt y los gráficos más comunes; solo lectura
 - En PDF, la búsqueda y las contraseñas requieren Android 11 o superior, según las actualizaciones del sistema
 - Tema claro y oscuro
 - Se actualiza desde los releases de este repositorio; es lo único para lo que usa internet
@@ -28,5 +29,7 @@ Con JDK 21 y el SDK de Android 37.2:
 ## Créditos
 
 El lector y el editor de .docx están adaptados de [OAF](https://github.com/PremPoddar/OAF), con licencia [Apache 2.0](app/src/main/assets/licenses/OAF-Apache-2.0.txt).
+
+Las definiciones de las figuras de PowerPoint son las de [Apache POI](https://github.com/apache/poi), con licencia Apache 2.0.
 
 Las anotaciones en PDF se guardan con [PdfBox-Android](https://github.com/TomRoush/PdfBox-Android), con licencia Apache 2.0.

@@ -21,6 +21,8 @@ import dev.aquino.officeviewer.docx.Docx
 import dev.aquino.officeviewer.docx.WordContent
 import dev.aquino.officeviewer.pdf.liftMarks
 import dev.aquino.officeviewer.pdf.writeMarks
+import dev.aquino.officeviewer.pptx.Deck
+import dev.aquino.officeviewer.pptx.readPptx
 import dev.aquino.officeviewer.xlsx.Recalculator
 import dev.aquino.officeviewer.xlsx.XlsxReader
 import java.io.File
@@ -69,6 +71,10 @@ sealed interface OpenDocument : AutoCloseable {
     class Excel(val session: ExcelSession) : OpenDocument {
         override val unsaved get() = session.unsaved
         override fun close() = session.close()
+    }
+
+    class PowerPoint(val deck: Deck) : OpenDocument {
+        override fun close() = deck.close()
     }
 }
 
@@ -137,6 +143,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                     DocumentType.PDF -> openPdf(uri, password)
                     DocumentType.WORD -> OpenDocument.Word(WordSession(readFile(uri) { WordContent(Docx.read(it)) }))
                     DocumentType.EXCEL -> openExcel(uri)
+                    DocumentType.POWERPOINT -> openPowerPoint(uri)
                 }
                 replaceState(ViewerState.Ready(document, uri, name))
                 val key = uri.toString()
@@ -200,6 +207,21 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                 if (workbook.hasPending) Recalculator(workbook).complete(workbook) else emptyMap()
             }
             return OpenDocument.Excel(ExcelSession(workbook, source, viewModelScope, completed = completed)).also { opened = true }
+        } finally {
+            if (!opened) source.delete()
+        }
+    }
+
+    /** Las imágenes se leen del archivo según se ven, así que hay que conservarlo. */
+    private suspend fun openPowerPoint(uri: Uri): OpenDocument.PowerPoint {
+        val source = withContext(Dispatchers.IO) { File.createTempFile("deck", null, getApplication<Application>().cacheDir) }
+        var opened = false
+        try {
+            val deck = readFile(uri) {
+                it.copyTo(source, overwrite = true)
+                readPptx(source)
+            }
+            return OpenDocument.PowerPoint(deck).also { opened = true }
         } finally {
             if (!opened) source.delete()
         }
@@ -339,6 +361,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                 when (it.name.substringBefore('/')) {
                     "word" -> DocumentType.WORD
                     "xl" -> DocumentType.EXCEL
+                    "ppt" -> DocumentType.POWERPOINT
                     else -> null
                 }
             } ?: DocumentType.PDF
@@ -352,7 +375,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         try {
             val input = application.contentResolver.openInputStream(uri) ?: throw IOException("Sin contenido")
             input.use { source -> copy.outputStream().use { source.copyTo(it) } }
-            // Los archivos con contraseña y los antiguos (.doc, .xls) no son ZIP sino contenedores OLE.
+            // Los archivos con contraseña y los antiguos (.doc, .xls, .ppt) no son ZIP sino contenedores OLE.
             val start = copy.inputStream().use { it.readNBytesCompat(OLE_SIGNATURE.size) }
             if (start.contentEquals(OLE_SIGNATURE)) throw UnsupportedFileException(R.string.office_protected)
             read(copy)

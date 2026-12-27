@@ -95,6 +95,14 @@ fun ViewerApp(viewModel: ViewerViewModel, updates: UpdateViewModel) {
                             onOpenOther = pickDocument,
                             onSave = { viewModel.saveExcel(document, it) },
                         )
+                    is OpenDocument.PowerPoint ->
+                        SlidesScreen(
+                            deck = document.deck,
+                            name = state.name,
+                            lastPosition = lastPosition,
+                            onPositionChange = savePosition,
+                            onOpenOther = pickDocument,
+                        )
                 }
             }
         } else {
@@ -209,6 +217,7 @@ private fun RecentRow(recent: Recent, onOpen: () -> Unit, onForget: () -> Unit) 
                         ?: stringResource(R.string.recent_pdf)
                     DocumentType.WORD -> stringResource(R.string.recent_word)
                     DocumentType.EXCEL -> stringResource(R.string.recent_excel)
+                    DocumentType.POWERPOINT -> stringResource(R.string.recent_powerpoint)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
