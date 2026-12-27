@@ -142,14 +142,73 @@ class WordSession(initial: WordContent) : CopySession {
         }
     }
 
-    val inBulletList: Boolean
-        get() = activeId?.let { content.find(it) }?.props?.numId.let { it != null && it != "0" && doc.numbering.isBullet(it) }
+    private val active: Para? get() = activeId?.let { content.find(it) }
 
-    fun toggleBullets() {
+    /** Tipo de lista del párrafo activo: viñetas, números o, si no está en una, null. */
+    val bullets: Boolean?
+        get() = active?.props?.numId?.takeIf { it != "0" }?.let(doc.numbering::isBullet)
+
+    fun toggleList(bullet: Boolean) = onParagraph { editor.toggleList(it, bullet, doc.numbering) }
+
+    fun indent(delta: Int) = onParagraph { editor.indent(it, delta) }
+
+    /** "left", "center", "right" o "both". */
+    val align: String
+        get() = when (val align = active?.let(doc.styles::align)) {
+            null, "start" -> "left"
+            "end" -> "right"
+            else -> align
+        }
+
+    fun align(align: String) = onParagraph { id -> editor.setParagraph(id) { it.copy(align = align) } }
+
+    /** Los estilos de párrafo del documento o, si no los tiene, los normales de Word; null es texto normal. */
+    val paragraphStyles: List<String?> = doc.styles.choices().map { it.first }
+
+    /** Posición en [paragraphStyles] del estilo del párrafo activo. */
+    val paragraphStyle: Int
+        get() = paragraphStyles.indexOf(active?.props?.styleId).coerceAtLeast(0)
+
+    fun paragraphStyle(index: Int) = onParagraph { id -> editor.setParagraph(id) { it.copy(styleId = paragraphStyles[index]) } }
+
+    private fun onParagraph(change: (Long) -> Unit) {
         val id = activeId ?: return
         if (saving) return
-        editor.toggleList(id, bullet = true, doc.numbering)
+        change(id)
         refresh()
+    }
+
+    val inTable: Boolean
+        get() = activeId?.let(editor::tableOf) != null
+
+    fun insertTable(rows: Int, columns: Int) = moving { editor.insertTable(it, rows, columns) }
+
+    fun addRow(below: Boolean) = moving { editor.addRow(it, below) }
+
+    fun deleteRow() = moving { editor.deleteRow(it); null }
+
+    fun deleteTable() = moving { editor.deleteTable(it); null }
+
+    /** [change] devuelve el párrafo al que pasa el cursor. */
+    private fun moving(change: (Long) -> Long?) {
+        val id = activeId ?: return
+        if (saving) return
+        val next = change(id)
+        refresh()
+        if (next != null) activate(next, 0) else if (editor.body.find(id) == null) activeId = null
+        resets++
+    }
+
+    /** Cuántas veces se ha cambiado [find]. No toca los párrafos que no se pueden editar. */
+    fun replaceAll(find: String, with: String): Int {
+        if (saving) return 0
+        val count = editor.replaceAll(find, with.replace('\n', ' '), allowed = ::canEdit)
+        if (count > 0) {
+            refresh()
+            activeId?.let { activate(it, input.selection.min - 1) }
+            resets++
+        }
+        return count
     }
 
     fun undo() = travel(editor::undo)

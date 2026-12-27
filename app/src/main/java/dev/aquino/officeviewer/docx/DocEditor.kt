@@ -1,5 +1,6 @@
 // Adaptado de OAF (https://github.com/PremPoddar/OAF, commit a840a5b), con licencia Apache 2.0:
-// ver assets/licenses/OAF-Apache-2.0.txt. Cambios: paquete; [change] recibe el cursor.
+// ver assets/licenses/OAF-Apache-2.0.txt. Cambios: paquete; [change] recibe el cursor;
+// [replaceAll] deja elegir en qué párrafos.
 package dev.aquino.officeviewer.docx
 
 /**
@@ -175,12 +176,12 @@ class DocEditor(start: DocBody) {
      * Replaces every [find] with [with] in one undo step, keeping each match's formatting. Pictures
      * and other objects are never part of a match. Returns how many were replaced.
      */
-    fun replaceAll(find: String, with: String, matchCase: Boolean = false): Int {
+    fun replaceAll(find: String, with: String, matchCase: Boolean = false, allowed: (Para) -> Boolean = { true }): Int {
         if (find.isEmpty()) return 0
         val pattern = Regex(Regex.escape(find), if (matchCase) emptySet() else setOf(RegexOption.IGNORE_CASE))
         var count = 0
         val changed = HashMap<Long, Para>()
-        for (p in body.paragraphs) {
+        for (p in body.paragraphs.filter(allowed)) {
             val hits = pattern.findAll(p.text).filter { m -> Para.OBJ !in m.value }.toList()
             if (hits.isEmpty()) continue
             var q = p

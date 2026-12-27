@@ -91,7 +91,7 @@ class WordSessionTest {
         val session = session("Uno", "Dos")
         session.activate(session.paras[0].id, 3)
         session.type("Uno & <medio>")
-        session.toggleBullets()
+        session.toggleList(bullet = true)
         assertTrue(session.unsaved)
         val (bytes, body) = session.write()
         session.onSaved(body)
@@ -127,5 +127,69 @@ class WordSessionTest {
         session.type("nes", 1)
         session.type("nees", 2)
         assertEquals(listOf("ne" to true, "es" to null), session.paras[0].runs.map { it.text to it.style.bold })
+    }
+
+    private fun WordSession.saveAndRead(): DocBody {
+        val (bytes, body) = write()
+        onSaved(body)
+        val file = File.createTempFile("word", ".docx").apply { writeBytes(bytes) }
+        return Docx.read(file).also { file.delete() }.body
+    }
+
+    private fun DocBody.tables() = blocks.filterIsInstance<Block.T>()
+
+    @Test
+    fun paragraphFormatsSurviveSaving() {
+        val session = session("Uno", "Dos")
+        session.activate(session.paras[0].id, 0)
+        session.paragraphStyle(3)
+        session.align("center")
+        session.onInputChange(session.inputKey, session.input.copy(selection = TextRange(1, 4)))
+        session.format { it.copy(size = 20f, color = 0xC00000, highlight = "yellow", strike = true) }
+        session.activate(session.paras[1].id, 0)
+        session.toggleList(bullet = false)
+        session.indent(1)
+        val (first, second) = session.saveAndRead().paragraphs
+        assertEquals("Heading1" to "center", first.props.styleId to first.props.align)
+        val style = first.runs.single().style
+        assertEquals(listOf(20f, 0xC00000, "yellow", true), listOf(style.size, style.color, style.highlight, style.strike))
+        assertEquals(1, second.props.level)
+        assertEquals(false, session.bullets)
+    }
+
+    @Test
+    fun tablesSurviveSavingAndUndo() {
+        val session = session("Uno")
+        session.activate(session.paras[0].id, 0)
+        session.insertTable(2, 3)
+        assertTrue(session.inTable)
+        session.type("celda")
+        session.addRow(below = true)
+        val saved = session.saveAndRead().tables().single()
+        assertEquals(listOf(3, 3, 3), saved.rows.map { it.size })
+        assertEquals("celda", saved.rows[0][0].paras[0].text)
+        // Deshacer después de guardar no debe dejar restos ni duplicar la tabla.
+        session.undo()
+        assertEquals(2, session.saveAndRead().tables().single().rows.size)
+        while (session.canUndo) session.undo()
+        assertEquals(listOf("Uno"), session.saveAndRead().paragraphs.map { it.text })
+        while (session.canRedo) session.redo()
+        assertEquals(3, session.saveAndRead().tables().single().rows.size)
+        session.activate(session.saveAndRead().let { session.content.items.filterIsInstance<WordItem.Row>()[0].table.rows[0][0].paras[0].id }, 0)
+        session.deleteTable()
+        assertTrue(session.saveAndRead().tables().isEmpty())
+        assertNull(session.activeId)
+    }
+
+    @Test
+    fun replacesInTheWholeDocument() {
+        val session = session("El gato", "Gato y gato")
+        session.activate(session.paras[0].id, 7)
+        assertEquals(3, session.replaceAll("gato", "perro"))
+        assertEquals(listOf("El perro", "perro y perro"), session.texts)
+        assertEquals(MARK + "El perro", session.input.text)
+        assertEquals(0, session.replaceAll("zorro", "x"))
+        session.undo()
+        assertEquals(listOf("El gato", "Gato y gato"), session.texts)
     }
 }

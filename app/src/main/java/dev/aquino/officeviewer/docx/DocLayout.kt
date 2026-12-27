@@ -1,5 +1,5 @@
 // Adaptado de OAF (https://github.com/PremPoddar/OAF, commit a840a5b), con licencia Apache 2.0:
-// ver assets/licenses/OAF-Apache-2.0.txt. Cambios: paquete.
+// ver assets/licenses/OAF-Apache-2.0.txt. Cambios: paquete; las tablas nuevas tienen bordes.
 package dev.aquino.officeviewer.docx
 
 import org.w3c.dom.Element
@@ -91,6 +91,8 @@ data class ParaLayout(
 /** Table looks that the page view needs. */
 object DocLayout {
     fun bordered(t: Block.T, styles: DocStyles): Boolean {
+        // Las tablas nuevas se guardan con bordes.
+        if (t.el == null) return true
         val tblPr = t.el?.kid("tblPr")
         if (tblPr?.kid("tblBorders") != null) return true
         if (t.rows.flatten().any { it.el?.kid("tcPr")?.kid("tcBorders") != null }) return true

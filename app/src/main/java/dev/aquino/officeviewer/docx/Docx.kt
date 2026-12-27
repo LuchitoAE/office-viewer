@@ -1,5 +1,6 @@
 // Adaptado de OAF (https://github.com/PremPoddar/OAF, commit a840a5b), con licencia Apache 2.0:
-// ver assets/licenses/OAF-Apache-2.0.txt. Cambios: paquete; al guardar se respetan las filas de tabla sin celdas legibles.
+// ver assets/licenses/OAF-Apache-2.0.txt. Cambios: paquete; al guardar se respetan las filas de tabla sin celdas legibles, se quitan las tablas
+// borradas y se recolocan los párrafos cuya tabla se ha vuelto a crear (deshacer después de guardar).
 package dev.aquino.officeviewer.docx
 
 import org.w3c.dom.Document
@@ -233,7 +234,7 @@ class DocxDoc internal constructor(
     internal val docPath: String,
     internal val dom: Document,
     internal val bodyEl: Element,
-    /** Paragraph elements OAF knows about: those read and those it made. */
+    /** Paragraph and table elements OAF knows about: those read and those it made. */
     internal val known: MutableSet<Element>,
 ) {
     /** Paper size and margins, from the body's last section. */
@@ -300,6 +301,7 @@ object Docx {
         }
 
         fun table(tbl: Element): Block.T {
+            known += tbl
             val widths = tbl.kid("tblGrid")?.kids("gridCol")?.map { it.w("w")?.toIntOrNull() ?: 0 }.orEmpty()
             val rows = tbl.kids("tr").map { tr ->
                 tr.kids("tc").map { tc ->
@@ -405,8 +407,7 @@ object Docx {
         fun elementFor(p: Para): Element = p.el ?: doc.created.getOrPut(p.id) { dom.createElementNS(W, "w:p").also { doc.known += it } }
 
         // Tables made from other formats get their XML here.
-        val tables = IdentityHashMap<Block.T, Block.T>()
-        val blocks = body.blocks.map { b -> if (b is Block.T && b.el == null) newTable(dom, b).also { tables[b] = it } else if (b is Block.T) syncRows(b) else b }
+        val blocks = body.blocks.map { b -> if (b is Block.T && b.el == null) newTable(dom, b).also { doc.known += it.el!! } else if (b is Block.T) syncRows(b) else b }
 
         // 1. Paragraphs no longer in the document leave it.
         val inModel = HashSet<Element>()
@@ -416,6 +417,11 @@ object Docx {
         containers += top to doc.bodyEl
         blocks.filterIsInstance<Block.T>().forEach { t -> t.rows.flatten().forEach { c -> val els = c.paras.map(::elementFor); inModel += els; containers += els to c.el!! } }
         doc.known.filter { it !in inModel && it.parentNode != null }.forEach { it.parentNode.removeChild(it) }
+
+        // Un párrafo puede seguir colgado de una fila o tabla de un guardado anterior.
+        for ((els, hint) in containers) for (e in els) {
+            if (e.parentNode != null && generateSequence(e.parentNode) { it.parentNode }.none { it === hint }) e.parentNode.removeChild(e)
+        }
 
         // 2. New and restored paragraphs go in after their predecessor.
         for ((els, hint) in containers) {

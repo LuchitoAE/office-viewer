@@ -191,7 +191,7 @@ Pendientes:
 
 ---
 
-## 11. Estado actual (2026-12-26)
+## 11. Estado actual (2026-12-27)
 
 | Versión | Contenido |
 |---|---|
@@ -201,6 +201,7 @@ Pendientes:
 | v0.4.0 | Edición básica de Word en una copia |
 | v0.5.0 | Anotaciones en PDF: resaltar, subrayar, dibujar y borrar, en una copia |
 | v0.6.0 | Edición de celdas en Excel con recálculo de fórmulas, en una copia |
+| v0.7.0 | Texto sobre la página en PDF; en Word, títulos, tamaño, colores, alineación, listas numeradas, tablas y reemplazar |
 
 Probado en emuladores con Android 9 y 16. El usuario abrió la v0.4.0 y le funcionó bien. Sin probar: Android 10–15 y PDF muy grandes.
 
@@ -208,10 +209,12 @@ Guardado de anotaciones contrastado con 1134 PDF de prueba de pdf.js: 1104 se gu
 
 Cálculo de Excel contrastado con el corpus de Apache POI: coinciden 27.212 fórmulas y las 24 que no son `HOY`/`AHORA` o resultados que ya venían desfasados; unas 3.000 usan funciones no cubiertas y quedan pendientes. De 345 libros, 343 se editan y guardan; openpyxl abre 337 copias y los otros 6 originales tampoco los abría. Sin comprobar en Excel de verdad.
 
+Edición de Word contrastada con los .docx de POI: en 112 se cambia un formato, se inserta y se borra una tabla, se guarda, se deshace y se vuelve a guardar sin fallos (17 no se leen y el resto no tiene dónde insertarla); python-docx abre las 111 copias cuyo original también abría. Sin comprobar en Word de verdad. Las notas de texto en PDF no se han pasado por el corpus de pdf.js.
+
 ### Límites conocidos
 
 - **General**: no abre .doc, .xls ni documentos de Office con contraseña. Tampoco PowerPoint.
-- **Anotaciones en PDF**: solo se borran las puestas con esta app; sin notas de texto ni grosor de trazo. En Android 9 y otros sin motor moderno, el resaltado es una franja recta que no se ajusta al texto. En texto escrito de lado, el subrayado sale en el extremo de las líneas. Si Android cierra la app, lo no guardado se pierde.
+- **Anotaciones en PDF**: solo se borran las puestas con esta app; sin grosor de trazo. Los textos solo admiten alfabeto latino, sin emojis. En Android 9 y otros sin motor moderno, el resaltado es una franja recta que no se ajusta al texto. En texto escrito de lado, el subrayado sale en el extremo de las líneas. Si Android cierra la app, lo no guardado se pierde.
 - **Word**: no muestra encabezados, pies, notas al pie, gráficos ni SmartArt; imágenes EMF/WMF como aviso; tablas anidadas aplanadas.
-- **Edición de Word**: no se editan párrafos con imágenes, campos o símbolos especiales; no se insertan tablas ni imágenes (el modelo `DocEditor` ya permite tablas y reemplazar todo); al editar un párrafo se aceptan sus cambios registrados. Si Android cierra la app en segundo plano, lo no guardado se pierde. Una tecla pulsada a menos de unos 100 ms de Enter puede perderse.
+- **Edición de Word**: no se editan párrafos con imágenes, campos o símbolos especiales; no se insertan imágenes, columnas ni enlaces; reemplazar se salta los párrafos que no se editan; al editar un párrafo se aceptan sus cambios registrados. Si Android cierra la app en segundo plano, lo no guardado se pierde. Una tecla pulsada a menos de unos 100 ms de Enter puede perderse.
 - **Excel**: no se pueden insertar ni borrar filas u hojas, ni cambiar el formato; las fórmulas con funciones no cubiertas quedan pendientes hasta abrir la copia en Excel; sin gráficos, imágenes, formato condicional ni comentarios; las fracciones se muestran como decimales.

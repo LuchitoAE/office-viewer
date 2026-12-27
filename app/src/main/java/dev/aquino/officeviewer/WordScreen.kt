@@ -152,6 +152,7 @@ fun WordScreen(
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }
 
     var searching by rememberSaveable { mutableStateOf(false) }
+    var replacing by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var matches by remember { mutableStateOf<List<WordMatch>?>(null) }
     var current by remember { mutableIntStateOf(0) }
@@ -202,7 +203,18 @@ fun WordScreen(
                             Icon(painterResource(R.drawable.ic_check), stringResource(R.string.edit_done))
                         }
                     },
-                    actions = { SaveButton(session, save) },
+                    actions = {
+                        IconButton(onClick = session::undo, enabled = session.canUndo) {
+                            Icon(painterResource(R.drawable.ic_undo), stringResource(R.string.edit_undo))
+                        }
+                        IconButton(onClick = session::redo, enabled = session.canRedo) {
+                            Icon(painterResource(R.drawable.ic_redo), stringResource(R.string.edit_redo))
+                        }
+                        IconButton(onClick = { replacing = true }) {
+                            Icon(painterResource(R.drawable.ic_replace), stringResource(R.string.replace))
+                        }
+                        SaveButton(session, save)
+                    },
                 )
             } else {
                 TopAppBar(
@@ -222,6 +234,7 @@ fun WordScreen(
         },
         bottomBar = { if (session.editing) EditBar(session) },
     ) { padding ->
+        if (replacing) ReplaceDialog(session) { replacing = false }
         BoxWithConstraints(
             Modifier.padding(padding).consumeWindowInsets(padding).imePadding().fillMaxSize()
                 .pinchZoom { change, _ -> zoom = (zoom * change).coerceIn(0.6f, 3f) },
@@ -283,53 +296,6 @@ private class Look(
 private fun Selectable(enabled: Boolean, content: @Composable () -> Unit) {
     // Al editar, tocar debe poner el cursor y no seleccionar para copiar.
     if (enabled) SelectionContainer(content = content) else content()
-}
-
-@Composable
-private fun EditBar(session: WordSession) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-        Row(
-            Modifier.fillMaxWidth().imePadding().navigationBarsPadding().heightIn(min = 56.dp).padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (session.activeId == null) {
-                Text(stringResource(R.string.edit_hint), Modifier.weight(1f).padding(horizontal = 8.dp))
-            } else {
-                val style = session.style
-                FormatButton("N", R.string.edit_bold, style.bold == true, SpanStyle(fontWeight = FontWeight.Bold)) { on ->
-                    session.format { it.copy(bold = on) }
-                }
-                FormatButton("K", R.string.edit_italic, style.italic == true, SpanStyle(fontStyle = FontStyle.Italic)) { on ->
-                    session.format { it.copy(italic = on) }
-                }
-                FormatButton("S", R.string.edit_underline, style.underline == true, SpanStyle(textDecoration = TextDecoration.Underline)) { on ->
-                    session.format { it.copy(underline = on) }
-                }
-                IconToggleButton(session.inBulletList, { session.toggleBullets() }) {
-                    Icon(painterResource(R.drawable.ic_list), stringResource(R.string.edit_bullets))
-                }
-            }
-            IconButton(onClick = session::undo, enabled = session.canUndo) {
-                Icon(painterResource(R.drawable.ic_undo), stringResource(R.string.edit_undo))
-            }
-            IconButton(onClick = session::redo, enabled = session.canRedo) {
-                Icon(painterResource(R.drawable.ic_redo), stringResource(R.string.edit_redo))
-            }
-        }
-    }
-}
-
-@Composable
-private fun FormatButton(letter: String, @StringRes label: Int, on: Boolean, style: SpanStyle, onChange: (Boolean) -> Unit) {
-    val description = stringResource(label)
-    IconToggleButton(on, onChange, Modifier.semantics { contentDescription = description }) {
-        Text(
-            buildAnnotatedString { withStyle(style) { append(letter) } },
-            Modifier.clearAndSetSemantics {},
-            fontSize = 20.sp,
-        )
-    }
 }
 
 @Composable
@@ -593,7 +559,7 @@ private fun fontFamily(name: String?): FontFamily? = when {
 private val SERIF = listOf("Times", "Georgia", "Cambria", "Garamond", "Palatino", "Bookman", "Serif")
 private val MONOSPACE = listOf("Courier", "Consolas", "Mono")
 
-private val HIGHLIGHTS = mapOf(
+internal val HIGHLIGHTS = mapOf(
     "yellow" to Color(0xFFFFFF00), "green" to Color(0xFF00FF00), "cyan" to Color(0xFF00FFFF),
     "magenta" to Color(0xFFFF00FF), "blue" to Color(0xFF0000FF), "red" to Color(0xFFFF0000),
     "darkBlue" to Color(0xFF000080), "darkCyan" to Color(0xFF008080), "darkGreen" to Color(0xFF008000),
