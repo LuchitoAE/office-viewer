@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Estado
 
-App en un solo módulo `:app` que abre PDF, Word (.docx), Excel (.xlsx) y PowerPoint (.pptx) con SAF o desde otra app (`ACTION_VIEW`), con recientes, última posición y búsqueda. Word y Excel se editan y los PDF se anotan; todo se guarda en una copia. Se actualiza desde los releases de `LuchitoAE/office-viewer` (público). `PLAN.md` recoge el alcance, la comparativa de motores, el roadmap y los límites conocidos.
+App en un solo módulo `:app` que abre PDF, Word (.docx, .doc), Excel (.xlsx, .xls) y PowerPoint (.pptx) con SAF o desde otra app (`ACTION_VIEW`), con recientes, última posición y búsqueda. Word, Excel y los textos de PowerPoint se editan y los PDF se anotan; todo se guarda en una copia. Se actualiza desde los releases de `LuchitoAE/office-viewer` (público). `PLAN.md` recoge el alcance, la comparativa de motores, el roadmap y los límites conocidos.
 
 ## Comandos
 
@@ -37,15 +37,21 @@ La clave de firma está en `~/.config/office-viewer/`, fuera del repo; se firma 
 
 **Guardar copias**: `CopySession` y `saveCopy` son comunes a los formatos que se editan.
 
+**Borrador**: mientras hay cambios, `keepDraft` guarda una copia en `filesDir/draft` (`DraftStore`) y al arrancar se ofrece recuperarla. Se entera por `CopySession.revision`: todo lo que influya en ese getter debe ser estado de Compose, o el borrador se queda atrás sin avisar. Un formato nuevo va en `draftOf`, y su `draft()` debe poder escribirse mientras se sigue editando.
+
+**Formatos antiguos** (`legacy/`): `readNow` detecta la firma OLE y `modernize` convierte .doc y .xls a un .docx o .xlsx temporal con Apache POI; a partir de ahí todo es igual que en los nuevos, y las copias salen en el formato nuevo. POI solo se usa aquí. En release, R8 le cambia los nombres: la regla `-keepnames` de `proguard-rules.pro` es imprescindible y los tests no lo detectan.
+
 **Word**: `docx/` está adaptado de [OAF](https://github.com/PremPoddar/OAF) (Apache 2.0): conservar la cabecera de atribución y anotar en ella los cambios. Los que no la llevan (`WordContent`, `VerifiedCopy`) son propios. Se adapta al ancho de la pantalla; no hay páginas. `DocBody` es inmutable y lo que no se modela viaja como XML original en cada `Run`, para no perderlo al guardar.
 
 **Edición de Word** (`WordSession`): un párrafo a la vez, en un campo cuyo texto empieza por un carácter invisible (`MARK`); que desaparezca es la única señal fiable de "retroceso al principio". El teclado puede avisar tarde desde el campo anterior, así que todo cambio lleva `inputKey` y se ignora si no coincide: sin eso se duplica o borra texto. La barra de formato (`WordEditBar`) usa menús sin foco para no cerrar el teclado. Los párrafos con objetos no se editan (`canEdit`). `verifiedCopy` relee lo escrito antes de entregarlo.
 
 **Excel** (`xlsx/`, propio): muestra los valores que Excel dejó calculados; solo calcula al abrir las fórmulas que vienen sin resultado. Las hojas se leen con SAX por su tamaño. `NumberFormat` interpreta los códigos de formato. `SheetScreen` dibuja en un `Canvas` solo lo visible; las posiciones van en píxeles de Excel (96 ppp), independientes del zoom.
 
-**Edición de Excel** (`ExcelSession`): cada cambio pasa por `InputReader` (interpreta lo escrito según el idioma) y `Recalculator`, que recalcula solo lo que depende de él. `Evaluator` lanza `NotCalculable` ante cualquier duda: la fórmula queda pendiente (`value` null, se ve `=…`), nunca con un valor inventado; la copia pide a Excel recalcular al abrir. `writeXlsx` reescribe solo las etiquetas de las celdas cambiadas, siempre a partir del archivo original (`source`), y deja el resto del XML letra por letra; `verifiedXlsx` relee la copia. Una función nueva va en `Evaluator.call`, `ARITY`, `SPANISH` y, si es posterior a 2007, `RECENT` (`Formula.kt`).
+**Edición de Excel** (`ExcelSession`): cada cambio pasa por `InputReader` (interpreta lo escrito según el idioma) y `Recalculator`, que recalcula solo lo que depende de él. `Evaluator` lanza `NotCalculable` ante cualquier duda: la fórmula queda pendiente (`value` null, se ve `=…`), nunca con un valor inventado; la copia pide a Excel recalcular al abrir. Insertar o borrar filas (`RowShift`) mueve las referencias de todo el libro y crea otro archivo de partida (`Stage`); si no es seguro, lanza `RowsBlocked`. Los formatos se añaden a los estilos del libro (`CellFormats`). `writeXlsx` reescribe solo las etiquetas de las celdas cambiadas, siempre a partir del archivo original (`source`), y deja el resto del XML letra por letra; `verifiedXlsx` relee la copia. Una función nueva va en `Evaluator.call`, `ARITY`, `SPANISH` y, si es posterior a 2007, `RECENT` (`Formula.kt`).
 
-**PowerPoint** (`pptx/`, propio, solo lectura): `readPptx` entrega un `Deck` con todo ya resuelto y en puntos; la herencia (figura → diseño → patrón → tema) y los grupos se aplanan al leer. `Geometry` calcula las figuras con las fórmulas de Office, que están en `resources/pptx/shapes.xml` (de Apache POI, reducido). `ChartReader` convierte los gráficos en figuras normales. Nada de esto usa Android, así que se prueba con tests unitarios. `SlidePainter` dibuja en un `Canvas` nativo; el texto se reparte a 8 veces su tamaño porque `StaticLayout` redondea a píxeles, y `androidFont` estrecha las fuentes para imitar a las de Office. Lo que no se sabe dibujar es `Shape.Missing` y se avisa en su sitio.
+**PowerPoint** (`pptx/`, propio): `readPptx` entrega un `Deck` con todo ya resuelto y en puntos; la herencia (figura → diseño → patrón → tema) y los grupos se aplanan al leer. `Geometry` calcula las figuras con las fórmulas de Office, que están en `resources/pptx/shapes.xml` (de Apache POI, reducido). `ChartReader` convierte los gráficos en figuras normales. Nada de esto usa Android, así que se prueba con tests unitarios. `SlidePainter` dibuja en un `Canvas` nativo; el texto se reparte a 8 veces su tamaño porque `StaticLayout` redondea a píxeles, y `androidFont` estrecha las fuentes para imitar a las de Office. Lo que no se sabe dibujar es `Shape.Missing` y se avisa en su sitio.
+
+**Edición de PowerPoint** (`SlidesSession`): cada texto editable lleva en `source` qué `txBody` de su diapositiva es. `PptxFile.edit` cambia ese XML con `BoxText`, que conserva el formato letra a letra, y vuelve a leer solo esa diapositiva. `write` relee la copia y compara textos y formato.
 
 **Posición de lectura**: en PDF es el punto en el centro de la pantalla, no la primera página visible, para que no se desplace al reabrir. Solo entran en recientes los archivos cuyo permiso se puede conservar (`takePersistableUriPermission`).
 
@@ -63,13 +69,9 @@ App Android nativa para ver documentos de oficina, offline y de uso personal, di
 
 ## Siguiente
 
-La v0.8.0 está publicada y probada en el teléfono del usuario. Propuesto, a falta de que elija, en este orden:
+La v0.9.0 está terminada en `main` y probada en los dos emuladores, pero sin publicar ni probar en el teléfono del usuario. Falta, en este orden: probarla ahí por USB y publicarla con `scripts/release.sh`. Después, que elija: ideas sin proponer aún son contraseñas de Office, .ppt, e insertar columnas en Excel.
 
-1. No perder los cambios sin guardar si Android cierra la app (recomendado).
-2. Excel: insertar y borrar filas, y cambiar formatos (negrita, color, moneda).
-3. Editar texto en PowerPoint.
-4. Abrir .doc y .xls antiguos.
- La arquitectura multi-módulo con `DocumentHandler`, Hilt y Room de `PLAN.md` §7 no se ha aplicado: con un módulo y cuatro formatos no hace falta.
+La arquitectura multi-módulo con `DocumentHandler`, Hilt y Room de `PLAN.md` §7 no se ha aplicado: con un módulo y cuatro formatos no hace falta.
 
 ## Restricciones
 

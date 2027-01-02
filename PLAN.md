@@ -191,7 +191,7 @@ Pendientes:
 
 ---
 
-## 11. Estado actual (2026-12-27)
+## 11. Estado actual (2027-01-02)
 
 | Versión | Contenido |
 |---|---|
@@ -203,6 +203,7 @@ Pendientes:
 | v0.6.0 | Edición de celdas en Excel con recálculo de fórmulas, en una copia |
 | v0.7.0 | Texto sobre la página en PDF; en Word, títulos, tamaño, colores, alineación, listas numeradas, tablas y reemplazar |
 | v0.8.0 | Lector de PowerPoint |
+| v0.9.0 (sin publicar) | Recuperar lo no guardado; filas y formatos en Excel; textos de PowerPoint; abrir .doc y .xls |
 
 Probado en emuladores con Android 9 y 16 y, la v0.8.0, en un teléfono con Android 13 (los cuatro formatos, edición y guardado). Sin probar: Android 10–12, 14 y 15, y PDF muy grandes.
 
@@ -212,13 +213,20 @@ Cálculo de Excel contrastado con el corpus de Apache POI: coinciden 27.212 fór
 
 Edición de Word contrastada con los .docx de POI: en 112 se cambia un formato, se inserta y se borra una tabla, se guarda, se deshace y se vuelve a guardar sin fallos (17 no se leen y el resto no tiene dónde insertarla); python-docx abre las 111 copias cuyo original también abría. Sin comprobar en Word de verdad. Lector de PowerPoint contrastado con el corpus de POI: abre 85 de 96 presentaciones y las otras 11 son ZIP dañados. La primera diapositiva de unas 20 se comparó a ojo con la miniatura que guarda el propio archivo.
 
+Filas de Excel contrastadas con unos 345 libros de POI: 340 inserciones y 329 borrados correctos; 19 se rechazan a propósito (tablas, matrices, tablas dinámicas) y solo falla un libro dañado. Los formatos, en 335; 8 se rechazan y 2 fallan, uno de ellos al guardar (`style-alternate-content.xlsx`).
+
+Textos de PowerPoint: 4.197 cajas cambiadas en las 85 presentaciones que se abren; python-pptx lee todas las copias. Sin comprobar en PowerPoint de verdad.
+
+Formatos antiguos: se convierten 385 de 419 .xls y 136 de 159 .doc de POI. El resto tiene contraseña, es anterior a Office 97 o está dañado, salvo 4 .xls que POI no lee. 727.379 celdas comparadas con `xlrd`: 4 distintas. Los .docx resultantes los abre python-docx, pero su contenido solo se ha revisado a ojo en unos pocos. 276 archivos abiertos seguidos en emuladores, en release, sin cierres.
+
 Las notas de texto en PDF no se han pasado por el corpus de pdf.js.
 
 ### Límites conocidos
 
-- **General**: no abre .doc, .xls, .ppt ni documentos de Office con contraseña.
-- **PowerPoint**: solo lectura. Las fuentes se cambian por las de Android, estrechadas para que el texto ocupe parecido. Sin animaciones, vídeo, sonido, sombras, notas del orador ni enlaces; las diapositivas ocultas no salen. Gráficos: barras, líneas, áreas, tartas y dispersión, con colocación propia; los 3D se ven planos y los demás tipos, como aviso. Imágenes EMF/WMF como aviso. Las tramas se ven como un color liso.
-- **Anotaciones en PDF**: solo se borran las puestas con esta app; sin grosor de trazo. Los textos solo admiten alfabeto latino, sin emojis. En Android 9 y otros sin motor moderno, el resaltado es una franja recta que no se ajusta al texto. En texto escrito de lado, el subrayado sale en el extremo de las líneas. Si Android cierra la app, lo no guardado se pierde.
+- **General**: no abre .ppt, Office anterior a 97 ni documentos de Office con contraseña.
+- **Formatos antiguos**: al convertir un .xls se pierden gráficos, imágenes, comentarios, formato condicional, validaciones y las fórmulas que apuntan a otros libros (queda su valor); las hojas de gráfico salen vacías. En un .doc se pierden encabezados, pies, figuras que no sean imágenes y cambios registrados; las notas y los cuadros de texto van al final. Se avisa al abrir en la mayoría de los casos, no en todos.
+- **PowerPoint**: solo se cambian textos que ya tienen su caja; no los de gráficos, SmartArt, fórmulas ni los del diseño, y no se añaden cajas ni diapositivas. La miniatura del archivo no se actualiza. Las fuentes se cambian por las de Android, estrechadas para que el texto ocupe parecido. Sin animaciones, vídeo, sonido, sombras, notas del orador ni enlaces; las diapositivas ocultas no salen. Gráficos: barras, líneas, áreas, tartas y dispersión, con colocación propia; los 3D se ven planos y los demás tipos, como aviso. Imágenes EMF/WMF como aviso. Las tramas se ven como un color liso.
+- **Anotaciones en PDF**: solo se borran las puestas con esta app; sin grosor de trazo. Los textos solo admiten alfabeto latino, sin emojis. En Android 9 y otros sin motor moderno, el resaltado es una franja recta que no se ajusta al texto. En texto escrito de lado, el subrayado sale en el extremo de las líneas.
 - **Word**: no muestra encabezados, pies, notas al pie, gráficos ni SmartArt; imágenes EMF/WMF como aviso; tablas anidadas aplanadas.
-- **Edición de Word**: no se editan párrafos con imágenes, campos o símbolos especiales; no se insertan imágenes, columnas ni enlaces; reemplazar se salta los párrafos que no se editan; al editar un párrafo se aceptan sus cambios registrados. Si Android cierra la app en segundo plano, lo no guardado se pierde. Una tecla pulsada a menos de unos 100 ms de Enter puede perderse.
-- **Excel**: no se pueden insertar ni borrar filas u hojas, ni cambiar el formato; las fórmulas con funciones no cubiertas quedan pendientes hasta abrir la copia en Excel; sin gráficos, imágenes, formato condicional ni comentarios; las fracciones se muestran como decimales.
+- **Edición de Word**: no se editan párrafos con imágenes, campos o símbolos especiales; no se insertan imágenes, columnas ni enlaces; reemplazar se salta los párrafos que no se editan; al editar un párrafo se aceptan sus cambios registrados. Una tecla pulsada a menos de unos 100 ms de Enter puede perderse.
+- **Excel**: no se pueden insertar ni borrar columnas u hojas, ni filas que corten una tabla, una matriz o una tabla dinámica; un libro sin estilos no admite formatos; las fórmulas con funciones no cubiertas quedan pendientes hasta abrir la copia en Excel; sin gráficos, imágenes, formato condicional ni comentarios; las fracciones se muestran como decimales.
