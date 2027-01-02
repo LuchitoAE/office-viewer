@@ -13,19 +13,21 @@ import dev.aquino.officeviewer.docx.Para
 import dev.aquino.officeviewer.docx.RunStyle
 import dev.aquino.officeviewer.docx.WordContent
 import dev.aquino.officeviewer.docx.descendants
+import dev.aquino.officeviewer.docx.detached
 import dev.aquino.officeviewer.docx.verifiedCopy
+import java.io.File
 
 /**
  * Un documento de Word abierto y su edición. Se edita un párrafo cada vez; vive en el ViewModel
  * para que girar el teléfono no pierda los cambios.
  */
-class WordSession(initial: WordContent) : CopySession {
+class WordSession(initial: WordContent, private var recovered: Boolean = false) : CopySession {
     private val doc = initial.doc
     private val editor = DocEditor(doc.body)
 
     var content by mutableStateOf(initial)
         private set
-    var editing by mutableStateOf(false)
+    var editing by mutableStateOf(recovered)
         private set
     var activeId by mutableStateOf<Long?>(null)
         private set
@@ -45,7 +47,7 @@ class WordSession(initial: WordContent) : CopySession {
     /** Formato elegido sin texto seleccionado, para lo próximo que se escriba. */
     private var typing by mutableStateOf<RunStyle?>(null)
 
-    override var unsaved by mutableStateOf(false)
+    override var unsaved by mutableStateOf(recovered)
         private set
     var canUndo by mutableStateOf(false)
         private set
@@ -227,14 +229,26 @@ class WordSession(initial: WordContent) : CopySession {
     /** Lento: fuera del hilo principal, y con [saving] activo para que nadie edite a la vez. */
     fun write(): Pair<ByteArray, DocBody> = verifiedCopy(doc, editor.body)
 
+    /** Prepara una copia de los cambios que se puede escribir mientras se sigue editando. */
+    fun draft(): (File) -> Unit {
+        val body = editor.body
+        return { file ->
+            val (copy, same) = detached(doc, body)
+            file.writeBytes(verifiedCopy(copy, same).first)
+        }
+    }
+
+    override val revision: Any get() = content
+
     fun onSaved(body: DocBody) {
         editor.saved(body)
+        recovered = false
         refresh()
     }
 
     private fun refresh() {
         content = WordContent(doc, editor.body)
-        unsaved = editor.unsaved > 0
+        unsaved = editor.unsaved > 0 || recovered
         canUndo = editor.canUndo
         canRedo = editor.canRedo
     }

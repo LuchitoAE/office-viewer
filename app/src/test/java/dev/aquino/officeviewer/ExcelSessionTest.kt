@@ -175,4 +175,24 @@ class ExcelSessionTest {
         session.tap(at("A1"))
         assertTrue(session.blocked)
     }
+
+    @Test
+    fun aRecoveredDraftIsStillUnsavedAndKeepsWhatWasBeingTyped() {
+        val session = open(data)
+        session.write("A1", "5")
+        session.tap(at("A2"))
+        session.onInputChange(TextFieldValue("=A1*", TextRange(4)))
+        val file = folder.newFile()
+        session.draft()(file)
+        val recovered = ExcelSession(
+            XlsxReader.read(file, Locale.US), file, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined,
+            recovered = true, typed = session.halfTyped,
+        )
+        assertEquals("10", recovered.text("B1"))
+        assertEquals("=A1*", recovered.input.text)
+        recovered.cancelTyping()
+        assertTrue(recovered.unsaved)
+        recovered.saved()
+        assertFalse(recovered.unsaved)
+    }
 }

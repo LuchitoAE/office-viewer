@@ -132,10 +132,23 @@ fun ViewerApp(viewModel: ViewerViewModel, updates: UpdateViewModel) {
                 },
             )
         }
+        viewModel.recoverable?.let { draft ->
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text(stringResource(R.string.recover_title)) },
+                text = { Text(stringResource(R.string.recover_text, draft.name)) },
+                confirmButton = {
+                    TextButton(onClick = viewModel::recover) { Text(stringResource(R.string.recover_yes)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = viewModel::forgetDraft) { Text(stringResource(R.string.unsaved_discard)) }
+                },
+            )
+        }
         if (state is ViewerState.NeedsPassword) {
             PasswordDialog(
                 wrongPassword = state.wrongPassword,
-                onSubmit = { viewModel.open(state.uri, it) },
+                onSubmit = { viewModel.open(state.uri, it, state.draft) },
                 onCancel = viewModel::close,
             )
         }

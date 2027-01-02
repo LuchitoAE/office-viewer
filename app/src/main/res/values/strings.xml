@@ -124,4 +124,7 @@
     <string name="update_title">Versión %1$s disponible</string>
     <string name="update_install">Actualizar</string>
     <string name="update_later">Ahora no</string>
+    <string name="recover_title">Cambios sin guardar</string>
+    <string name="recover_text">La app se cerró antes de que guardaras «%1$s». ¿Quieres recuperar los cambios?</string>
+    <string name="recover_yes">Recuperar</string>
 </resources>

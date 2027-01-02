@@ -18,6 +18,11 @@ class MainActivity : ComponentActivity() {
         setContent { ViewerApp(viewModel, updates) }
     }
 
+    override fun onStop() {
+        super.onStop()
+        viewModel.saveDraftNow()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         openFrom(intent)

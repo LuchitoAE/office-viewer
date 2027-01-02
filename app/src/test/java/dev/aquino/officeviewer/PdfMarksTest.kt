@@ -75,4 +75,18 @@ class PdfMarksTest {
         assertThat(copyName("Informe.PDF", "(editado)", ".pdf")).isEqualTo("Informe (editado).pdf")
         assertThat(copyName("Informe (editado).pdf", "(editado)", ".pdf")).isEqualTo("Informe (editado).pdf")
     }
+
+    @Test
+    fun aDraftIncludesTheNoteBeingWritten() {
+        val marks = PdfMarks(listOf(ink()), recovered = true)
+        assertThat(marks.unsaved).isTrue()
+        marks.onSaved(marks.marks)
+        assertThat(marks.unsaved).isFalse()
+        marks.startNote(0, Spot(1f, 1f), 100f)
+        assertThat(marks.unsaved).isFalse()
+        marks.note = marks.note!!.copy(text = "Hola")
+        assertThat(marks.unsaved).isTrue()
+        assertThat((marks.draft.last() as NoteMark).text).isEqualTo("Hola")
+        assertThat(marks.marks).hasSize(1)
+    }
 }

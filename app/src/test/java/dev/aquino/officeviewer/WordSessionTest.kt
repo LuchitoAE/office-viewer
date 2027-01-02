@@ -192,4 +192,30 @@ class WordSessionTest {
         session.undo()
         assertEquals(listOf("El gato", "Gato y gato"), session.texts)
     }
+
+    @Test
+    fun aDraftHoldsTheChangesWithoutTouchingTheSession() {
+        val session = session("Uno", "Dos", "Tres")
+        session.activate(session.paras[0].id, 3)
+        session.insertTable(2, 2)
+        session.undo()
+        session.write().let { (_, body) -> session.onSaved(body) }
+        session.redo()
+        session.undo()
+        session.activate(session.paras[2].id, 4)
+        session.type("Tres y más")
+        fun read(write: (File) -> Unit) = File.createTempFile("draft", ".docx").let { file ->
+            write(file)
+            WordSession(WordContent(Docx.read(file)), recovered = true).also { file.delete() }
+        }
+        val draft = session.draft()
+        session.type("Tres y más aún") // mientras se escribe
+        val recovered = read(draft)
+        assertEquals(listOf("Uno", "Dos", "Tres y más"), recovered.texts)
+        assertTrue(recovered.unsaved && recovered.editing)
+        recovered.write().let { (_, body) -> recovered.onSaved(body) }
+        assertFalse(recovered.unsaved)
+        assertTrue(session.unsaved)
+        assertEquals(session.texts, read { it.writeBytes(session.write().first) }.texts)
+    }
 }

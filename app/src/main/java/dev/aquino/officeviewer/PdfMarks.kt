@@ -27,14 +27,14 @@ data class NoteDraft(val page: Int, val at: Spot, val wrap: Float, val text: Str
 val NOTE_SIZES = listOf(10f, 14f, 22f)
 
 /** Marcas puestas sobre un PDF. No tocan el documento abierto: se dibujan encima y van a la copia. */
-class PdfMarks(initial: List<Mark> = emptyList()) : CopySession {
+class PdfMarks(initial: List<Mark> = emptyList(), recovered: Boolean = false) : CopySession {
     var marks by mutableStateOf(initial)
         private set
-    private var saved by mutableStateOf(initial)
+    private var saved by mutableStateOf(initial.takeIf { !recovered })
     private var past by mutableStateOf(emptyList<List<Mark>>())
     private var future by mutableStateOf(emptyList<List<Mark>>())
 
-    var editing by mutableStateOf(false)
+    var editing by mutableStateOf(recovered)
     var tool by mutableStateOf(MarkTool.HIGHLIGHT)
     private var chosen by mutableStateOf(emptyMap<MarkTool, Int>())
 
@@ -44,7 +44,11 @@ class PdfMarks(initial: List<Mark> = emptyList()) : CopySession {
 
     override var saving by mutableStateOf(false)
     override var copy: Uri? by mutableStateOf(null)
-    override val unsaved get() = marks != saved
+    override val unsaved get() = marks != saved || !note?.text.isNullOrBlank()
+    override val revision: Any get() = note ?: marks
+
+    /** Las marcas, contando la nota a medio escribir. */
+    val draft: List<Mark> get() = note?.let(::withNote) ?: marks
 
     val color: Int get() = chosen[tool] ?: tool.colors.firstOrNull() ?: 0
     val canUndo get() = past.isNotEmpty()
@@ -65,14 +69,19 @@ class PdfMarks(initial: List<Mark> = emptyList()) : CopySession {
     /** Sin texto, una nota nueva no se pone y una existente se borra. */
     fun finishNote() {
         val draft = note ?: return
-        note = null
         noteSize = draft.size
+        change(withNote(draft))
+        note = null
+    }
+
+    private fun withNote(draft: NoteDraft): List<Mark> {
         val text = draft.text.trimEnd()
         val old = draft.original
-        when {
-            text.isBlank() -> old?.let { erase(listOf(it)) }
-            old == null -> add(NoteMark(draft.page, color, text, draft.size, draft.at, draft.wrap))
-            text != old.text || draft.size != old.size -> replace(old, old.with(text = text, size = draft.size))
+        return when {
+            text.isBlank() -> if (old == null) marks else marks - old
+            old == null -> marks + NoteMark(draft.page, color, text, draft.size, draft.at, draft.wrap)
+            text != old.text || draft.size != old.size -> marks.map { if (it === old) old.with(text = text, size = draft.size) else it }
+            else -> marks
         }
     }
 

@@ -1,10 +1,11 @@
 // Adaptado de OAF (https://github.com/PremPoddar/OAF, commit a840a5b), con licencia Apache 2.0:
 // ver assets/licenses/OAF-Apache-2.0.txt. Cambios: paquete; al guardar se respetan las filas de tabla sin celdas legibles, se quitan las tablas
-// borradas y se recolocan los párrafos cuya tabla se ha vuelto a crear (deshacer después de guardar).
+// borradas y se recolocan los párrafos cuya tabla se ha vuelto a crear (deshacer después de guardar); [detached].
 package dev.aquino.officeviewer.docx
 
 import org.w3c.dom.Document
 import org.w3c.dom.Element
+import org.w3c.dom.Node
 import java.io.File
 import java.io.OutputStream
 import java.util.IdentityHashMap
@@ -245,6 +246,58 @@ class DocxDoc internal constructor(
     internal val markerIds = HashMap<String, String>()
 
     fun bytes(path: String): ByteArray? = parts[path]
+}
+
+/**
+ * Copia de [doc] y [body] que no comparte nada que cambie al guardar: [Docx.write] puede trabajar con
+ * ella mientras se sigue editando la original.
+ */
+fun detached(doc: DocxDoc, body: DocBody): Pair<DocxDoc, DocBody> {
+    val dom = doc.dom.implementation.createDocument(null, null, null)
+    val copies = IdentityHashMap<Node, Node>()
+    fun pair(from: Node, to: Node) {
+        copies[from] = to
+        var a = from.firstChild
+        var b = to.firstChild
+        while (a != null && b != null) {
+            pair(a, b)
+            a = a.nextSibling
+            b = b.nextSibling
+        }
+    }
+    fun copy(el: Element): Element = (copies[el] ?: run {
+        // Lo que ya no cuelga del documento puede volver al deshacer, con todo lo que lo rodeaba.
+        val top = generateSequence<Node>(el) { it.parentNode }.last { it is Element }
+        pair(top, dom.importNode(top, true))
+        copies.getValue(el)
+    }) as Element
+    copy(doc.dom.documentElement).let(dom::appendChild)
+
+    val paras = IdentityHashMap<Para, Para>()
+    fun copy(para: Para): Para = paras.getOrPut(para) {
+        para.copy(
+            runs = para.runs.map { it.copy(rPr = it.rPr?.let(::copy), obj = it.obj?.let(::copy), link = it.link?.let(::copy)) },
+            el = para.el?.let(::copy),
+            pPr = para.pPr?.let(::copy),
+        )
+    }
+    val blocks = body.blocks.map { block ->
+        when (block) {
+            is Block.P -> Block.P(copy(block.para))
+            is Block.T -> block.copy(
+                el = block.el?.let(::copy),
+                rows = block.rows.map { row -> row.map { Cell(it.el?.let(::copy), it.paras.map(::copy)) } },
+            )
+        }
+    }
+    val new = DocxDoc(
+        DocBody(blocks), doc.styles, doc.numbering, LinkedHashMap(doc.parts), doc.docPath, dom, copy(doc.bodyEl),
+        doc.known.mapTo(HashSet(), ::copy),
+    )
+    doc.created.forEach { (id, el) -> new.created[id] = copy(el) }
+    doc.written.forEach { (el, para) -> new.written[copy(el)] = copy(para) }
+    new.markerIds += doc.markerIds
+    return new to new.body
 }
 
 object Docx {

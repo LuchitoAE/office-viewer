@@ -11,6 +11,9 @@ interface CopySession {
     val unsaved: Boolean
     var saving: Boolean
 
+    /** Cambia, por identidad, con cada edición. */
+    val revision: Any
+
     /** La copia en la que se guarda, una vez elegida. */
     var copy: Uri?
 }

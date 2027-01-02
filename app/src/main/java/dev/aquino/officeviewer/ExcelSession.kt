@@ -38,6 +38,8 @@ class ExcelSession(
     private val worker: CoroutineDispatcher = Dispatchers.Default,
     /** Resultados que faltaban en el archivo, ya calculados. */
     private val completed: Map<CellPos, SheetCell?> = emptyMap(),
+    recovered: Boolean = false,
+    typed: HalfTyped? = null,
 ) : CopySession {
     private class Step(val before: Map<CellPos, SheetCell?>, val after: Map<CellPos, SheetCell?>)
 
@@ -67,7 +69,7 @@ class ExcelSession(
 
     private var undoable by mutableStateOf(emptyList<Step>())
     private var redoable by mutableStateOf(emptyList<Step>())
-    private var savedAt by mutableStateOf<Step?>(null)
+    private var savedAt by mutableStateOf(if (recovered) Step(emptyMap(), emptyMap()) else null)
     val canUndo get() = (undoable.isNotEmpty() || typing) && !busy
     val canRedo get() = redoable.isNotEmpty() && !busy
 
@@ -77,6 +79,18 @@ class ExcelSession(
 
     /** Hay algo a medio escribir. */
     private val typing get() = editing && active != null && !blocked && input.text != initialText
+
+    val halfTyped: HalfTyped? get() = if (typing) active?.let { HalfTyped(it, input.text) } else null
+
+    override val revision: Any get() = halfTyped ?: undoable
+
+    init {
+        if (recovered) startEditing()
+        if (typed != null && typed.at.sheet in original.all.indices) {
+            select(typed.at)
+            if (!blocked) input = TextFieldValue(typed.text, TextRange(typed.text.length))
+        }
+    }
 
     override val unsaved get() = undoable.lastOrNull() !== savedAt || typing
 
@@ -235,10 +249,15 @@ class ExcelSession(
 
     /** Lento: fuera del hilo principal, y con [saving] activo para que nadie edite a la vez. */
     fun write(target: File) {
-        val book = workbook
         writing = undoable.lastOrNull()
+        draft()(target)
+    }
+
+    /** Prepara una copia de los cambios que se puede escribir mientras se sigue editando. */
+    fun draft(): (File) -> Unit {
+        val book = workbook
         val touched = undoable.flatMapTo(HashSet(completed.keys)) { it.after.keys }
-        verifiedXlsx(source, book, touched.filterTo(HashSet()) { book.cell(it) !== original.cell(it) }, target)
+        return { verifiedXlsx(source, book, touched.filterTo(HashSet()) { book.cell(it) !== original.cell(it) }, it) }
     }
 
     fun onSaved() {

@@ -3,6 +3,7 @@ package dev.aquino.officeviewer
 import android.app.Application
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.os.ext.SdkExtensions
 import android.provider.OpenableColumns
 import android.util.Log
@@ -11,6 +12,7 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -32,8 +34,14 @@ import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private val OLE_SIGNATURE = byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte())
 
@@ -46,7 +54,9 @@ val modernPdfRenderer: Boolean =
         SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13
 
 sealed interface OpenDocument : AutoCloseable {
-    val unsaved: Boolean get() = false
+    /** Null si este formato no se edita. */
+    val session: CopySession? get() = null
+    val unsaved: Boolean get() = session?.unsaved == true
 
     /** [base] es el archivo sin nuestras marcas, si las traía; entonces es lo que muestra [pdf]. */
     class Pdf(
@@ -56,20 +66,18 @@ sealed interface OpenDocument : AutoCloseable {
         val base: File?,
         val marks: PdfMarks,
     ) : OpenDocument {
-        override val unsaved get() = marks.unsaved
+        override val session get() = marks
         override fun close() {
             pdf.close()
             base?.delete()
         }
     }
 
-    class Word(val session: WordSession) : OpenDocument {
-        override val unsaved get() = session.unsaved
+    class Word(override val session: WordSession) : OpenDocument {
         override fun close() = Unit
     }
 
-    class Excel(val session: ExcelSession) : OpenDocument {
-        override val unsaved get() = session.unsaved
+    class Excel(override val session: ExcelSession) : OpenDocument {
         override fun close() = session.close()
     }
 
@@ -83,7 +91,7 @@ private class UnsupportedFileException(@param:StringRes val reason: Int) : Excep
 sealed interface ViewerState {
     data object Empty : ViewerState
     data object Loading : ViewerState
-    data class NeedsPassword(val uri: Uri, val wrongPassword: Boolean) : ViewerState
+    data class NeedsPassword(val uri: Uri, val wrongPassword: Boolean, val draft: Draft? = null) : ViewerState
     data class Ready(val document: OpenDocument, val uri: Uri, val name: String) : ViewerState
     data class Failed(@param:StringRes val message: Int) : ViewerState
 }
@@ -97,6 +105,18 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     )
     private val store = RecentsStore(application)
     private var loadJob: Job? = null
+    private val drafts = DraftStore(File(application.filesDir, "draft"))
+
+    /** El guardado y el borrador no pueden escribir a la vez. */
+    private val writing = Mutex()
+    private val hurry = Channel<Unit>(Channel.CONFLATED)
+
+    /** Documento del que es el borrador guardado; null si es de una sesión anterior o no hay. */
+    private var draftOwner: OpenDocument? = null
+
+    /** Cambios sin guardar de la última vez, a la espera de que se decida qué hacer con ellos. */
+    var recoverable by mutableStateOf(drafts.load())
+        private set
 
     init {
         // Restos de documentos que quedaron si Android cerró la app con uno abierto.
@@ -107,11 +127,76 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Va guardando los cambios de [document] según se hacen, sin estorbar si el archivo es grande. */
+    private suspend fun keepDraft(document: OpenDocument) {
+        snapshotFlow { System.identityHashCode(document.session?.revision) }.conflate().collect {
+            withTimeoutOrNull(2_000) { hurry.receive() }
+            val started = SystemClock.elapsedRealtime()
+            try {
+                writing.withLock {
+                    val ready = state as? ViewerState.Ready ?: return@withLock
+                    val typed = (document as? OpenDocument.Excel)?.session?.halfTyped
+                    val (type, write) = draftOf(document) ?: return@withLock
+                    draftOwner = document
+                    recoverable = null
+                    withContext(Dispatchers.IO) { drafts.save(ready.uri.toString(), ready.name, type, typed, write) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("ViewerViewModel", "No se pudo guardar el borrador", e)
+            } catch (e: VirtualMachineError) {
+                Log.w("ViewerViewModel", "Sin memoria para el borrador", e)
+            }
+            withTimeoutOrNull((SystemClock.elapsedRealtime() - started) * 5) { hurry.receive() }
+        }
+    }
+
+    private fun draftOf(document: OpenDocument): Pair<DocumentType, (File) -> Unit>? = when (document) {
+        is OpenDocument.Pdf -> {
+            val marks = document.marks.draft
+            DocumentType.PDF to { file -> readNow(document.base?.toUri() ?: document.source) { writeMarks(it, document.password, marks, file) } }
+        }
+        is OpenDocument.Word -> DocumentType.WORD to document.session.draft()
+        is OpenDocument.Excel -> DocumentType.EXCEL to document.session.draft()
+        is OpenDocument.PowerPoint -> null
+    }
+
+    /** La app deja de verse y Android puede cerrarla cuando quiera. */
+    fun saveDraftNow() {
+        hurry.trySend(Unit)
+    }
+
+    fun recover() {
+        val draft = recoverable ?: return
+        recoverable = null
+        load(draft.uri.toUri(), null, draft)
+    }
+
+    fun forgetDraft() {
+        recoverable = null
+        viewModelScope.launch(Dispatchers.IO) { drafts.delete() }
+    }
+
     var recents by mutableStateOf(store.load())
         private set
 
     var state by mutableStateOf<ViewerState>(ViewerState.Empty)
         private set
+
+    // Se ejecuta en el acto, así que va después de las propiedades que usa.
+    init {
+        viewModelScope.launch {
+            snapshotFlow { (state as? ViewerState.Ready)?.document.let { it to (it?.unsaved == true) } }
+                .collectLatest { (document, unsaved) ->
+                    if (draftOwner != null && (document !== draftOwner || !unsaved)) {
+                        draftOwner = null
+                        withContext(Dispatchers.IO) { drafts.delete() }
+                    }
+                    if (document != null && unsaved) keepDraft(document)
+                }
+        }
+    }
 
     /** Lo que se iba a hacer, a la espera de confirmar que se descartan los cambios sin guardar. */
     var pendingExit by mutableStateOf<(() -> Unit)?>(null)
@@ -130,21 +215,25 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         pendingExit = null
     }
 
-    fun open(uri: Uri, password: String? = null) = unlessUnsaved { load(uri, password) }
+    fun open(uri: Uri, password: String? = null, draft: Draft? = null) = unlessUnsaved { load(uri, password, draft) }
 
-    private fun load(uri: Uri, password: String?) {
+    /** Con [draft], lo que se lee es el borrador, aunque el documento sigue siendo [uri]. */
+    private fun load(uri: Uri, password: String?, draft: Draft?) {
         loadJob?.cancel()
         replaceState(ViewerState.Loading)
         loadJob = viewModelScope.launch {
             try {
-                val name = displayName(uri)
-                val type = typeOf(uri, name)
+                val name = draft?.name ?: displayName(uri)
+                val type = draft?.type ?: typeOf(uri, name)
+                val from = draft?.let { workingCopy(it.file) } ?: uri
+                val recovered = draft != null
                 val document = when (type) {
-                    DocumentType.PDF -> openPdf(uri, password)
-                    DocumentType.WORD -> OpenDocument.Word(WordSession(readFile(uri) { WordContent(Docx.read(it)) }))
-                    DocumentType.EXCEL -> openExcel(uri)
-                    DocumentType.POWERPOINT -> openPowerPoint(uri)
+                    DocumentType.PDF -> openPdf(from, password, recovered)
+                    DocumentType.WORD -> OpenDocument.Word(WordSession(readFile(from) { WordContent(Docx.read(it)) }, recovered))
+                    DocumentType.EXCEL -> openExcel(from, recovered, draft?.typed)
+                    DocumentType.POWERPOINT -> openPowerPoint(from)
                 }
+                if (recovered) draftOwner = document
                 replaceState(ViewerState.Ready(document, uri, name))
                 val key = uri.toString()
                 if (store.keepAccess(key)) updateRecents(recents.withOpened(key, name, type))
@@ -153,7 +242,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
             } catch (_: PdfPasswordException) {
                 replaceState(
                     if (modernPdfRenderer) {
-                        ViewerState.NeedsPassword(uri, wrongPassword = password != null)
+                        ViewerState.NeedsPassword(uri, wrongPassword = password != null, draft)
                     } else {
                         // El PdfRenderer clásico no admite contraseñas.
                         ViewerState.Failed(R.string.password_unsupported)
@@ -173,7 +262,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private suspend fun openPdf(uri: Uri, password: String?): OpenDocument.Pdf {
+    private suspend fun openPdf(uri: Uri, password: String?, recovered: Boolean): OpenDocument.Pdf {
         val base = withContext(Dispatchers.IO) { File.createTempFile("base", ".pdf", getApplication<Application>().cacheDir) }
         var opened = false
         try {
@@ -188,13 +277,13 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
             }
             val pdf = loader.openDocument(if (marks == null) uri else base.toUri(), password)
             opened = marks != null
-            return OpenDocument.Pdf(pdf, uri, password, base.takeIf { opened }, PdfMarks(marks.orEmpty()))
+            return OpenDocument.Pdf(pdf, uri, password, base.takeIf { opened }, PdfMarks(marks.orEmpty(), recovered))
         } finally {
             if (!opened) base.delete()
         }
     }
 
-    private suspend fun openExcel(uri: Uri): OpenDocument.Excel {
+    private suspend fun openExcel(uri: Uri, recovered: Boolean, typed: HalfTyped?): OpenDocument.Excel {
         val source = withContext(Dispatchers.IO) { File.createTempFile("book", null, getApplication<Application>().cacheDir) }
         var opened = false
         try {
@@ -206,7 +295,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
             val completed = withContext(Dispatchers.Default) {
                 if (workbook.hasPending) Recalculator(workbook).complete(workbook) else emptyMap()
             }
-            return OpenDocument.Excel(ExcelSession(workbook, source, viewModelScope, completed = completed)).also { opened = true }
+            return OpenDocument.Excel(ExcelSession(workbook, source, viewModelScope, completed = completed, recovered = recovered, typed = typed)).also { opened = true }
         } finally {
             if (!opened) source.delete()
         }
@@ -275,7 +364,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         session.saving = true
         viewModelScope.launch {
             try {
-                val onSaved = withContext(Dispatchers.IO) {
+                val onSaved = writing.withLock { withContext(Dispatchers.IO) {
                     val application = getApplication<Application>()
                     val ready = File.createTempFile("copy", null, application.cacheDir)
                     try {
@@ -287,7 +376,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                     } finally {
                         ready.delete()
                     }
-                }
+                } }
                 onSaved()
                 session.copy = uri
                 toast(R.string.saved)
@@ -369,10 +458,12 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /** Los formatos de Office son ZIP y hacen falta en un archivo local para leer sus partes. */
-    private suspend fun <T> readFile(uri: Uri, read: (File) -> T): T = withContext(Dispatchers.IO) {
+    private suspend fun <T> readFile(uri: Uri, read: (File) -> T): T = withContext(Dispatchers.IO) { readNow(uri, read) }
+
+    private fun <T> readNow(uri: Uri, read: (File) -> T): T {
         val application = getApplication<Application>()
         val copy = File.createTempFile("office", null, application.cacheDir)
-        try {
+        return try {
             val input = application.contentResolver.openInputStream(uri) ?: throw IOException("Sin contenido")
             input.use { source -> copy.outputStream().use { source.copyTo(it) } }
             // Los archivos con contraseña y los antiguos (.doc, .xls, .ppt) no son ZIP sino contenedores OLE.
@@ -382,6 +473,11 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         } finally {
             copy.delete()
         }
+    }
+
+    /** El borrador se irá sustituyendo por otros: se trabaja sobre una copia. */
+    private suspend fun workingCopy(draft: File): Uri = withContext(Dispatchers.IO) {
+        draft.copyTo(File.createTempFile("recovered", null, getApplication<Application>().cacheDir), overwrite = true).toUri()
     }
 
     private fun InputStream.readNBytesCompat(count: Int): ByteArray {
