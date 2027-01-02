@@ -5,6 +5,7 @@ composeBom = "2026.12.00"
 activity = "1.13.1"
 pdf = "1.0.0-beta01"
 pdfbox = "2.0.27.0"
+poi = "5.5.1"
 junit = "4.13.2"
 truth = "1.4.4"
 json = "20250517"
@@ -17,6 +18,8 @@ activity-compose = { module = "androidx.activity:activity-compose", version.ref 
 pdf-compose = { module = "androidx.pdf:pdf-compose", version.ref = "pdf" }
 pdf-document-service = { module = "androidx.pdf:pdf-document-service", version.ref = "pdf" }
 pdfbox = { module = "com.tom-roush:pdfbox-android", version.ref = "pdfbox" }
+poi = { module = "org.apache.poi:poi", version.ref = "poi" }
+poi-scratchpad = { module = "org.apache.poi:poi-scratchpad", version.ref = "poi" }
 junit = { module = "junit:junit", version.ref = "junit" }
 truth = { module = "com.google.truth:truth", version.ref = "truth" }
 json = { module = "org.json:json", version.ref = "json" }

@@ -56,7 +56,7 @@ fun ViewerApp(viewModel: ViewerViewModel, updates: UpdateViewModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { viewModel.open(it) }
     }
-    val pickDocument = { picker.launch(DocumentType.entries.map { it.mime }.toTypedArray()) }
+    val pickDocument = { picker.launch(DocumentType.entries.flatMap { listOfNotNull(it.mime, it.oldMime) }.toTypedArray()) }
     val state = viewModel.state
 
     BackHandler(enabled = state != ViewerState.Empty) { viewModel.close() }

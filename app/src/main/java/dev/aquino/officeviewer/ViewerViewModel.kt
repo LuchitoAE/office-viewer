@@ -21,6 +21,10 @@ import androidx.pdf.PdfPasswordException
 import androidx.pdf.SandboxedPdfLoader
 import dev.aquino.officeviewer.docx.Docx
 import dev.aquino.officeviewer.docx.WordContent
+import dev.aquino.officeviewer.legacy.OldFormat
+import dev.aquino.officeviewer.legacy.OldOfficeException
+import dev.aquino.officeviewer.legacy.modernize
+import dev.aquino.officeviewer.legacy.oldFormat
 import dev.aquino.officeviewer.pdf.liftMarks
 import dev.aquino.officeviewer.pdf.writeMarks
 import dev.aquino.officeviewer.pptx.PptxFile
@@ -436,8 +440,10 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
 
     private suspend fun typeOf(uri: Uri, name: String): DocumentType = withContext(Dispatchers.IO) {
         val mime = getApplication<Application>().contentResolver.getType(uri)
-        DocumentType.entries.find { it.mime == mime }
-            ?: DocumentType.entries.find { name.endsWith(it.extension, ignoreCase = true) }
+        DocumentType.entries.find { mime != null && (it.mime == mime || it.oldMime == mime) }
+            ?: DocumentType.entries.find { type ->
+                listOfNotNull(type.extension, type.oldExtension).any { name.endsWith(it, ignoreCase = true) }
+            }
             ?: sniffType(uri)
     }
 
@@ -447,7 +453,14 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         return input.buffered().use { source ->
             source.mark(OLE_SIGNATURE.size)
             if (source.readNBytesCompat(OLE_SIGNATURE.size).contentEquals(OLE_SIGNATURE)) {
-                throw UnsupportedFileException(R.string.office_protected)
+                return readRaw(uri) {
+                    when (oldFormat(it)) {
+                        OldFormat.WORD -> DocumentType.WORD
+                        OldFormat.EXCEL -> DocumentType.EXCEL
+                        OldFormat.PROTECTED -> throw UnsupportedFileException(R.string.office_protected)
+                        else -> throw UnsupportedFileException(R.string.office_old)
+                    }
+                }
             }
             source.reset()
             // Lo que no es un ZIP no tiene entradas.
@@ -466,15 +479,28 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     /** Los formatos de Office son ZIP y hacen falta en un archivo local para leer sus partes. */
     private suspend fun <T> readFile(uri: Uri, read: (File) -> T): T = withContext(Dispatchers.IO) { readNow(uri, read) }
 
-    private fun <T> readNow(uri: Uri, read: (File) -> T): T {
+    private fun <T> readNow(uri: Uri, read: (File) -> T): T = readRaw(uri) { file ->
+        val start = file.inputStream().use { it.readNBytesCompat(OLE_SIGNATURE.size) }
+        if (!start.contentEquals(OLE_SIGNATURE)) return@readRaw read(file)
+        // Los formatos antiguos (y los nuevos con contraseña) no son ZIP sino contenedores OLE.
+        val modern = File.createTempFile("modern", null, getApplication<Application>().cacheDir)
+        try {
+            val lost = modernize(file, modern)
+            read(modern).also { if (lost) viewModelScope.launch { toast(R.string.old_format_lost) } }
+        } catch (e: OldOfficeException) {
+            Log.w("ViewerViewModel", "No se pudo convertir", e)
+            throw UnsupportedFileException(if (e.problem == OldOfficeException.Problem.PROTECTED) R.string.office_protected else R.string.office_old)
+        } finally {
+            modern.delete()
+        }
+    }
+
+    private fun <T> readRaw(uri: Uri, read: (File) -> T): T {
         val application = getApplication<Application>()
         val copy = File.createTempFile("office", null, application.cacheDir)
         return try {
             val input = application.contentResolver.openInputStream(uri) ?: throw IOException("Sin contenido")
             input.use { source -> copy.outputStream().use { source.copyTo(it) } }
-            // Los archivos con contraseña y los antiguos (.doc, .xls, .ppt) no son ZIP sino contenedores OLE.
-            val start = copy.inputStream().use { it.readNBytesCompat(OLE_SIGNATURE.size) }
-            if (start.contentEquals(OLE_SIGNATURE)) throw UnsupportedFileException(R.string.office_protected)
             read(copy)
         } finally {
             copy.delete()

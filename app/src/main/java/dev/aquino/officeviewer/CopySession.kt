@@ -27,6 +27,8 @@ fun SaveButton(session: CopySession, onClick: () -> Unit) {
 
 /** Nombre propuesto para la copia de [name]. */
 fun copyName(name: String, suffix: String, extension: String): String {
-    val base = if (name.endsWith(extension, ignoreCase = true)) name.dropLast(extension.length) else name
+    // Un .doc se guarda como .docx, sin arrastrar su extensión.
+    val old = DocumentType.entries.find { it.extension == extension }?.oldExtension
+    val base = listOfNotNull(extension, old).find { name.endsWith(it, ignoreCase = true) }?.let { name.dropLast(it.length) } ?: name
     return "${base.removeSuffix(" $suffix")} $suffix$extension"
 }

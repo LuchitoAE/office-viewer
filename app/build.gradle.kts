@@ -69,6 +69,9 @@ dependencies {
     implementation(libs.pdf.compose)
     implementation(libs.pdf.document.service)
     implementation(libs.pdfbox) // solo para escribir las anotaciones
+    // Solo para leer los formatos antiguos (.doc y .xls).
+    implementation(libs.poi)
+    implementation(libs.poi.scratchpad)
 
     testImplementation(libs.junit)
     testImplementation(libs.truth)

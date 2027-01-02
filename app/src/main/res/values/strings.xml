@@ -21,7 +21,9 @@
     <string name="sheet_description">Hoja %1$s</string>
     <string name="unnamed">Documento</string>
     <string name="too_large">El documento es demasiado grande o complejo para este teléfono.</string>
-    <string name="office_protected">Este documento tiene contraseña o es de un formato antiguo de Office (.doc, .xls, .ppt), y todavía no se puede abrir.</string>
+    <string name="office_protected">Este documento tiene contraseña, y todavía no se puede abrir.</string>
+    <string name="office_old">Este formato de Office es demasiado antiguo o no es compatible. De los antiguos se abren .doc y .xls (Office 97 a 2003).</string>
+    <string name="old_format_lost">Formato antiguo: algunos elementos (gráficos, figuras, encabezados…) no se muestran ni se guardan en las copias.</string>
     <string name="word_picture">Imagen</string>
     <string name="word_picture_unsupported">Imagen en un formato no compatible</string>
     <string name="word_graphic_unsupported">Gráfico o diagrama: todavía no se puede mostrar</string>

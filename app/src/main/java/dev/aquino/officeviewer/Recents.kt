@@ -15,10 +15,11 @@ import org.json.JSONObject
  */
 data class ReadingPosition(val page: Int, val x: Float, val y: Float)
 
-enum class DocumentType(val mime: String, val extension: String) {
+/** Los formatos antiguos ([oldMime], [oldExtension]) se convierten al abrirlos; las copias se guardan en el nuevo. */
+enum class DocumentType(val mime: String, val extension: String, val oldMime: String? = null, val oldExtension: String? = null) {
     PDF("application/pdf", ".pdf"),
-    WORD("application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"),
-    EXCEL("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"),
+    WORD("application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx", "application/msword", ".doc"),
+    EXCEL("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx", "application/vnd.ms-excel", ".xls"),
     POWERPOINT("application/vnd.openxmlformats-officedocument.presentationml.presentation", ".pptx"),
 }
 
