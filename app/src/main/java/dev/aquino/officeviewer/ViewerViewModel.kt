@@ -23,8 +23,7 @@ import dev.aquino.officeviewer.docx.Docx
 import dev.aquino.officeviewer.docx.WordContent
 import dev.aquino.officeviewer.pdf.liftMarks
 import dev.aquino.officeviewer.pdf.writeMarks
-import dev.aquino.officeviewer.pptx.Deck
-import dev.aquino.officeviewer.pptx.readPptx
+import dev.aquino.officeviewer.pptx.PptxFile
 import dev.aquino.officeviewer.xlsx.Recalculator
 import dev.aquino.officeviewer.xlsx.XlsxReader
 import java.io.File
@@ -81,8 +80,8 @@ sealed interface OpenDocument : AutoCloseable {
         override fun close() = session.close()
     }
 
-    class PowerPoint(val deck: Deck) : OpenDocument {
-        override fun close() = deck.close()
+    class PowerPoint(override val session: SlidesSession) : OpenDocument {
+        override fun close() = session.file.close()
     }
 }
 
@@ -136,7 +135,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                 writing.withLock {
                     val ready = state as? ViewerState.Ready ?: return@withLock
                     val typed = (document as? OpenDocument.Excel)?.session?.halfTyped
-                    val (type, write) = draftOf(document) ?: return@withLock
+                    val (type, write) = draftOf(document)
                     draftOwner = document
                     recoverable = null
                     withContext(Dispatchers.IO) { drafts.save(ready.uri.toString(), ready.name, type, typed, write) }
@@ -152,14 +151,14 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun draftOf(document: OpenDocument): Pair<DocumentType, (File) -> Unit>? = when (document) {
+    private fun draftOf(document: OpenDocument): Pair<DocumentType, (File) -> Unit> = when (document) {
         is OpenDocument.Pdf -> {
             val marks = document.marks.draft
             DocumentType.PDF to { file -> readNow(document.base?.toUri() ?: document.source) { writeMarks(it, document.password, marks, file) } }
         }
         is OpenDocument.Word -> DocumentType.WORD to document.session.draft()
         is OpenDocument.Excel -> DocumentType.EXCEL to document.session.draft()
-        is OpenDocument.PowerPoint -> null
+        is OpenDocument.PowerPoint -> DocumentType.POWERPOINT to document.session.draft()
     }
 
     /** La app deja de verse y Android puede cerrarla cuando quiera. */
@@ -231,7 +230,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                     DocumentType.PDF -> openPdf(from, password, recovered)
                     DocumentType.WORD -> OpenDocument.Word(WordSession(readFile(from) { WordContent(Docx.read(it)) }, recovered))
                     DocumentType.EXCEL -> openExcel(from, recovered, draft?.typed)
-                    DocumentType.POWERPOINT -> openPowerPoint(from)
+                    DocumentType.POWERPOINT -> openPowerPoint(from, recovered)
                 }
                 if (recovered) draftOwner = document
                 replaceState(ViewerState.Ready(document, uri, name))
@@ -302,15 +301,15 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /** Las imágenes se leen del archivo según se ven, así que hay que conservarlo. */
-    private suspend fun openPowerPoint(uri: Uri): OpenDocument.PowerPoint {
+    private suspend fun openPowerPoint(uri: Uri, recovered: Boolean): OpenDocument.PowerPoint {
         val source = withContext(Dispatchers.IO) { File.createTempFile("deck", null, getApplication<Application>().cacheDir) }
         var opened = false
         try {
-            val deck = readFile(uri) {
+            val file = readFile(uri) {
                 it.copyTo(source, overwrite = true)
-                readPptx(source)
+                PptxFile(source)
             }
-            return OpenDocument.PowerPoint(deck).also { opened = true }
+            return OpenDocument.PowerPoint(SlidesSession(file, viewModelScope, recovered = recovered)).also { opened = true }
         } finally {
             if (!opened) source.delete()
         }
@@ -331,6 +330,13 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     /** Lo que esté a medio escribir en una celda se da por bueno antes de guardar. */
     fun saveExcel(document: OpenDocument.Excel, uri: Uri) = document.session.commit {
         saveCopy(document, document.session, DocumentType.EXCEL, uri) { file ->
+            document.session.write(file);
+            { document.session.onSaved() }
+        }
+    }
+
+    fun savePowerPoint(document: OpenDocument.PowerPoint, uri: Uri) = document.session.commit {
+        saveCopy(document, document.session, DocumentType.POWERPOINT, uri) { file ->
             document.session.write(file);
             { document.session.onSaved() }
         }

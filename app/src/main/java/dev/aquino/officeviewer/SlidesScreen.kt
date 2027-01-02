@@ -2,9 +2,37 @@ package dev.aquino.officeviewer
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Log
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
@@ -61,8 +89,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.aquino.officeviewer.pptx.Deck
+import dev.aquino.officeviewer.pptx.PptxFile
 import dev.aquino.officeviewer.pptx.SlideMatch
+import dev.aquino.officeviewer.pptx.TextChange
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -77,18 +106,30 @@ private const val MAX_ZOOM = 5f
 @OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
 fun SlidesScreen(
-    deck: Deck,
+    session: SlidesSession,
     name: String,
     lastPosition: () -> ReadingPosition?,
     onPositionChange: (ReadingPosition) -> Unit,
     onOpenOther: () -> Unit,
+    onSave: (Uri) -> Unit,
 ) {
+    val deck = session.deck
+    val chooseCopy = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DocumentType.POWERPOINT.mime)) {
+        it?.let(onSave)
+    }
+    val suffix = stringResource(R.string.save_copy_suffix)
+    val save = {
+        session.commit {
+            val copy = session.copy
+            if (copy != null) onSave(copy) else chooseCopy.launch(copyName(name, suffix, DocumentType.POWERPOINT.extension))
+        }
+    }
     val initial = remember { lastPosition()?.takeIf { it.page < deck.slides.size } }
     val list = rememberLazyListState(initial?.page ?: 0)
     // Desplazamiento hacia los lados, en píxeles, cuando está ampliada.
     var pan by rememberSaveable { mutableFloatStateOf(0f) }
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }
-    val images = remember { SlideImages(deck) }
+    val images = remember { SlideImages(session.file) }
     DisposableEffect(Unit) { onDispose(images::clear) }
 
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -103,6 +144,9 @@ fun SlidesScreen(
     }
 
     BackHandler(enabled = searching) { searching = false }
+    BackHandler(enabled = session.editing) { session.stopEditing() }
+    // Con el teclado abierto queda poco sitio: que se vea la diapositiva que se está cambiando.
+    LaunchedEffect(session.active?.slide) { session.active?.let { list.animateScrollToItem(it.slide) } }
     LaunchedEffect(searching, query) {
         matches = null
         if (!searching || query.isBlank()) return@LaunchedEffect
@@ -125,19 +169,42 @@ fun SlidesScreen(
                     onNext = { step(1) },
                     onClose = { searching = false },
                 )
+            } else if (session.editing) {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.edit_title)) },
+                    navigationIcon = {
+                        IconButton(onClick = session::stopEditing) {
+                            Icon(painterResource(R.drawable.ic_check), stringResource(R.string.edit_done))
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = session::undo, enabled = session.canUndo) {
+                            Icon(painterResource(R.drawable.ic_undo), stringResource(R.string.edit_undo))
+                        }
+                        IconButton(onClick = session::redo, enabled = session.canRedo) {
+                            Icon(painterResource(R.drawable.ic_redo), stringResource(R.string.edit_redo))
+                        }
+                        SaveButton(session, save)
+                    },
+                )
             } else {
                 TopAppBar(
                     title = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     actions = {
                         Text("${shown + 1}/${deck.slides.size}", style = MaterialTheme.typography.labelLarge)
+                        IconButton(onClick = session::startEditing) {
+                            Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.edit))
+                        }
                         IconButton(onClick = { searching = true }) {
                             Icon(painterResource(R.drawable.ic_search), stringResource(R.string.search))
                         }
-                        TextButton(onClick = onOpenOther) { Text(stringResource(R.string.open_other)) }
+                        if (session.unsaved) SaveButton(session, save)
+                        else TextButton(onClick = onOpenOther) { Text(stringResource(R.string.open_other)) }
                     },
                 )
             }
         },
+        bottomBar = { if (session.editing) BoxEditor(session) },
         containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
     ) { padding ->
         BoxWithConstraints(Modifier.padding(padding).consumeWindowInsets(padding).imePadding().fillMaxSize().clipToBounds()) {
@@ -193,7 +260,7 @@ fun SlidesScreen(
                 contentPadding = PaddingValues(vertical = GAP),
             ) {
                 itemsIndexed(deck.slides) { index, _ ->
-                    SlideView(deck, index, images, matches.orEmpty().filter { it.slide == index }, currentMatch, slideWidth, slideHeight, zoomed = zoom > 1f)
+                    SlideView(session, index, images, matches.orEmpty().filter { it.slide == index }, currentMatch, slideWidth, slideHeight, zoomed = zoom > 1f)
                 }
             }
         }
@@ -209,7 +276,7 @@ private fun LazyListState.currentItem(): Int {
 
 @Composable
 private fun SlideView(
-    deck: Deck,
+    session: SlidesSession,
     index: Int,
     images: SlideImages,
     matches: List<SlideMatch>,
@@ -218,6 +285,7 @@ private fun SlideView(
     height: Dp,
     zoomed: Boolean,
 ) {
+    val deck = session.deck
     val slide = deck.slides[index]
     val missing = stringResource(R.string.slide_graphic_unsupported)
     val painter by produceState<SlidePainter?>(null, slide) {
@@ -230,7 +298,17 @@ private fun SlideView(
     val byPara = remember(matches) { matches.groupBy { it.para } }
     // Como imagen ya pintada se desplaza con fluidez; ampliada ocuparía demasiada memoria.
     val layer = if (zoomed) CompositingStrategy.Auto else CompositingStrategy.Offscreen
-    Canvas(Modifier.size(width, height).graphicsLayer { compositingStrategy = layer }.background(Color.White).clipToBounds().semantics { contentDescription = description }) {
+    val accent = MaterialTheme.colorScheme.primary
+    val taps = if (!session.editing) Modifier else Modifier.pointerInput(index) {
+        detectTapGestures { point ->
+            val box = painter?.boxes?.lastOrNull { it.contains(point.x / size.width * deck.width, point.y / size.height * deck.height) }
+            session.tap(box?.let { BoxSpot(index, it.source) })
+        }
+    }
+    Canvas(
+        Modifier.size(width, height).graphicsLayer { compositingStrategy = layer }.background(Color.White).clipToBounds()
+            .then(taps).semantics { contentDescription = description },
+    ) {
         val ready = painter ?: return@Canvas
         drawIntoCanvas {
             val canvas = it.nativeCanvas
@@ -239,11 +317,80 @@ private fun SlideView(
             ready.draw(canvas, byPara, current)
             canvas.restore()
         }
+        if (session.editing) ready.boxes.forEach { box ->
+            val chosen = session.active == BoxSpot(index, box.source)
+            scale(size.width / deck.width, size.height / deck.height, Offset.Zero) {
+                rotate(box.rotation, Offset(box.area.centerX(), box.area.centerY())) {
+                    val unit = deck.width / size.width * density
+                    drawRect(
+                        accent.copy(alpha = if (chosen) 1f else 0.45f), Offset(box.area.left, box.area.top), Size(box.area.width(), box.area.height()),
+                        style = Stroke(
+                            (if (chosen) 2f else 1f) * unit,
+                            pathEffect = if (chosen) null else PathEffect.dashPathEffect(floatArrayOf(4f * unit, 4f * unit)),
+                        ),
+                    )
+                }
+            }
+        }
     }
 }
 
+/** Campo para cambiar el texto de la caja tocada, con su formato. */
+@Composable
+private fun BoxEditor(session: SlidesSession) = Surface {
+    Column(Modifier.imePadding().navigationBarsPadding()) {
+        val active = session.active
+        if (active == null) {
+            Text(stringResource(R.string.box_hint), Modifier.fillMaxWidth().padding(16.dp))
+            return@Column
+        }
+        val style = session.style
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            FormatButton("N", R.string.edit_bold, style?.bold == true, SpanStyle(fontWeight = FontWeight.Bold)) { session.format(TextChange(bold = it)) }
+            FormatButton("K", R.string.edit_italic, style?.italic == true, SpanStyle(fontStyle = FontStyle.Italic)) { session.format(TextChange(italic = it)) }
+            FormatButton("S", R.string.edit_underline, style?.underline == true, SpanStyle(textDecoration = TextDecoration.Underline)) {
+                session.format(TextChange(underline = it))
+            }
+            val size = style?.size ?: 18f
+            Menu({ Text(if (size % 1 == 0f) size.toInt().toString() else size.toString()) }, R.string.edit_size) { close ->
+                SLIDE_SIZES.forEach { points ->
+                    DropdownMenuItem(
+                        text = { Text(points.toString(), fontWeight = if (points.toFloat() == size) FontWeight.Bold else null) },
+                        onClick = { session.format(TextChange(size = points.toFloat())); close() },
+                    )
+                }
+            }
+            Menu({ Icon(painterResource(R.drawable.ic_palette), null) }, R.string.edit_colors) { close ->
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Swatches(SLIDE_COLORS, { it?.let(::rgb) }, style?.color?.and(0xFFFFFF)) { color -> color?.let { session.format(TextChange(color = it)) }; close() }
+                }
+            }
+        }
+        val focus = remember { FocusRequester() }
+        val label = stringResource(R.string.box_text)
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = session.input,
+                onValueChange = session::onInputChange,
+                modifier = Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = label },
+                isError = session.problem != null,
+                supportingText = session.problem?.let { { Text(stringResource(it)) } },
+                maxLines = 4,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            )
+            IconButton(onClick = { session.commit() }, enabled = !session.busy) {
+                Icon(painterResource(R.drawable.ic_check), stringResource(R.string.box_accept))
+            }
+        }
+        LaunchedEffect(active) { focus.requestFocus() }
+    }
+}
+
+private val SLIDE_SIZES = listOf(10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 54, 66)
+private val SLIDE_COLORS = listOf<Int?>(0x000000, 0xFFFFFF, 0x7F7F7F, 0xC00000, 0xED7D31, 0x2E7D32, 0x1565C0, 0x7030A0)
+
 /** Imágenes ya descodificadas, hasta una cuarta parte de la memoria de la app. */
-private class SlideImages(private val deck: Deck) {
+private class SlideImages(private val file: PptxFile) {
     private val cache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 4 / 1024).toInt()) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024
     }
@@ -256,7 +403,7 @@ private class SlideImages(private val deck: Deck) {
     fun clear() = cache.evictAll()
 
     private fun decode(part: String): Bitmap? = try {
-        deck.media(part)?.let { data ->
+        file.media(part)?.let { data ->
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(data, 0, data.size, options)
             options.inJustDecodeBounds = false

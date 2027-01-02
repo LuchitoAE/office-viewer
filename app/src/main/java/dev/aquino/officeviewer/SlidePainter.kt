@@ -61,6 +61,19 @@ class SlidePainter(
     private val images: Map<String, Bitmap>,
     private val missing: String,
 ) {
+    /** Una caja cuyo texto se puede cambiar, girada [rotation] grados sobre su centro. */
+    class EditBox(val source: Int, val area: RectF, val rotation: Float) {
+        fun contains(x: Float, y: Float): Boolean {
+            val point = floatArrayOf(x, y)
+            Matrix().apply { setRotate(-rotation, area.centerX(), area.centerY()) }.mapPoints(point)
+            // Las cajas de una línea son bajas para el dedo.
+            val extra = ((24f - area.height()) / 2).coerceAtLeast(0f)
+            return point[0] in area.left..area.right && point[1] in area.top - extra..area.bottom + extra
+        }
+    }
+
+    /** De abajo arriba, como se dibujan. */
+    val boxes = ArrayList<EditBox>()
     private val steps: List<Canvas.() -> Unit> = slide.shapes.map(::prepare)
     private var matches: Map<TextPara, List<SlideMatch>> = emptyMap()
     private var current: SlideMatch? = null
@@ -87,6 +100,7 @@ class SlidePainter(
     private fun figure(shape: Shape.Figure): Canvas.() -> Unit {
         val frame = shape.frame
         val box = RectF(0f, 0f, frame.width, frame.height)
+        shape.source?.let { boxes += EditBox(it, RectF(frame.x, frame.y, frame.x + frame.width, frame.y + frame.height), frame.rotation) }
         val outlines = shape.geometry.paths.map { it to it.toPath() }
         val text = shape.text?.let { body ->
             val (left, top, right, bottom) = shape.geometry.textBox
@@ -261,6 +275,7 @@ class SlidePainter(
             row.cells.mapIndexed { c, cell ->
                 val left = starts[cell.column.coerceAtMost(starts.lastIndex)]
                 val box = RectF(left, tops[r], left + width(cell.column, cell.columnSpan), tops[(r + cell.rowSpan).coerceAtMost(tops.lastIndex)])
+                cell.source?.let { source -> boxes += EditBox(source, RectF(box).apply { offset(table.frame.x, table.frame.y) }, 0f) }
                 Triple(cell, box, texts[r][c]?.place(box))
             }
         }

@@ -105,7 +105,7 @@ class ExcelSession(
 
     private val reader = InputReader(original.locale, original.date1904)
     private var recalculator: Recalculator? = null
-    private var initialText = ""
+    private var initialText by mutableStateOf("") // Estado, para que el borrador se entere de lo que cambie después.
 
     /** Hay algo a medio escribir. */
     private val typing get() = editing && active != null && !blocked && input.text != initialText

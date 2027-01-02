@@ -97,11 +97,12 @@ fun ViewerApp(viewModel: ViewerViewModel, updates: UpdateViewModel) {
                         )
                     is OpenDocument.PowerPoint ->
                         SlidesScreen(
-                            deck = document.deck,
+                            session = document.session,
                             name = state.name,
                             lastPosition = lastPosition,
                             onPositionChange = savePosition,
                             onOpenOther = pickDocument,
+                            onSave = { viewModel.savePowerPoint(document, it) },
                         )
                 }
             }

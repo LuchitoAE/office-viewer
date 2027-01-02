@@ -5,6 +5,7 @@ import dev.aquino.officeviewer.docx.descendants
 import dev.aquino.officeviewer.docx.kid
 import dev.aquino.officeviewer.docx.kids
 import java.io.File
+import java.util.IdentityHashMap
 import java.util.Locale
 import java.util.zip.ZipFile
 import kotlin.math.cos
@@ -15,9 +16,9 @@ private const val REL = "http://schemas.openxmlformats.org/officeDocument/2006/r
 private const val STRICT_REL = "http://purl.oclc.org/ooxml/officeDocument/relationships"
 
 /** Lee un .pptx para verlo, con cada diapositiva ya combinada con su diseño, su patrón y su tema. */
-fun readPptx(file: File, locale: Locale = Locale.getDefault()): Deck = ZipFile(file).use { PptxReader(it, locale).read(file) }
+fun readPptx(file: File, locale: Locale = Locale.getDefault()): Deck = ZipFile(file).use { PptxReader(it, locale).read() }
 
-private class PptxReader(private val zip: ZipFile, private val locale: Locale) {
+internal class PptxReader(private val zip: ZipFile, private val locale: Locale) {
     private class Relationship(val type: String, val target: String)
 
     private class Theme(val root: Element?) {
@@ -37,10 +38,15 @@ private class PptxReader(private val zip: ZipFile, private val locale: Locale) {
     private val relationships = HashMap<String, Map<String, Relationship>>()
     private val masters = HashMap<String, Master>()
     private val layouts = HashMap<String, Layout>()
+    private val sources = IdentityHashMap<Element, Int>()
     private var defaults: Element? = null
     private var tableStyles = emptyMap<String, Element>()
 
-    fun read(file: File): Deck {
+    /** Dónde está cada diapositiva leída, en orden. */
+    var parts = emptyList<String>()
+        private set
+
+    fun read(): Deck {
         val main = related("").values.firstOrNull { it.type == "officeDocument" }?.target ?: "ppt/presentation.xml"
         val root = checkNotNull(xml(main)) { "No es una presentación" }
         defaults = root.kid("defaultTextStyle")
@@ -49,9 +55,18 @@ private class PptxReader(private val zip: ZipFile, private val locale: Locale) {
         val size = root.kid("sldSz")
         val slides = root.kid("sldIdLst")?.kids("sldId").orEmpty().mapNotNull { id ->
             related(main)[id.relation("id")]?.target?.let(::xml)
-        }.filter { it.getAttribute("show").isOn(default = true) }.mapIndexed { index, slide -> readSlide(slide, index + 1) }
+        }.filter { it.getAttribute("show").isOn(default = true) }.let { shown ->
+            parts = shown.map { it.path }
+            shown.mapIndexed { index, slide -> readSlide(slide, index + 1) }
+        }
         check(slides.isNotEmpty()) { "La presentación no tiene diapositivas" }
-        return Deck(size.points("cx") ?: 720f, size.points("cy") ?: 540f, slides, file)
+        return Deck(size.points("cx") ?: 720f, size.points("cy") ?: 540f, slides)
+    }
+
+    /** La diapositiva [index] con el contenido [data] en lugar del que tiene en el archivo. */
+    fun readSlide(index: Int, data: Element): Slide {
+        data.ownerDocument.documentURI = parts[index]
+        return readSlide(data, index + 1)
     }
 
     private fun readSlide(root: Element, number: Int): Slide {
@@ -67,6 +82,8 @@ private class PptxReader(private val zip: ZipFile, private val locale: Locale) {
             if (layout.root.getAttribute("showMasterSp").isOn(default = true)) add(layout.master.root, layout.master.palette, true)
             add(layout.root, layout.palette, true)
         }
+        sources.clear()
+        root.descendants("txBody").forEachIndexed { i, body -> if (body.isEditable()) sources[body] = i }
         add(root, palette, false)
         val background = levels.firstNotNullOfOrNull { it.kid("cSld")?.kid("bg") }?.let { bg ->
             val reader = SlideReader(master, layout, palette, bg, number, false, shapes)
@@ -141,6 +158,7 @@ private class PptxReader(private val zip: ZipFile, private val locale: Locale) {
             val picture = element.kid("blipFill")?.let { picture(it) }
             val own = decorated.firstNotNullOfOrNull { fill(it) } ?: styleFill(style?.kid("fillRef"))
             val outline = geometry(shape, frame.width, frame.height)
+            val source = element.kid("txBody")?.let(sources::get)
             val body = element.kid("txBody")?.let { textBody(it, like, ph, style?.kid("fontRef")) }
             val line = line(decorated.mapNotNull { it.kid("ln") }, style?.kid("lnRef"))
             if (element.localName == "pic" && picture == null) {
@@ -152,16 +170,16 @@ private class PptxReader(private val zip: ZipFile, private val locale: Locale) {
             val overlay = element.kid("spPr")?.kid("effectLst")?.kid("fillOverlay")?.let { fill(it) }
             if (overlay != null) {
                 out += Shape.Figure(frame, outline, picture ?: own, null, null)
-                out += Shape.Figure(frame, outline, overlay, line, body)
+                out += Shape.Figure(frame, outline, overlay, line, body, source)
                 return
             }
             val textFrame = element.kid("txXfrm")?.frame()?.let(place)
             if (body != null && textFrame != null) {
                 // SmartArt coloca el texto en su propia caja.
                 out += Shape.Figure(frame, outline, picture ?: own, line, null)
-                out += Shape.Figure(textFrame, geometry(null, textFrame.width, textFrame.height), Fill.None, null, body)
+                out += Shape.Figure(textFrame, geometry(null, textFrame.width, textFrame.height), Fill.None, null, body, source)
             } else {
-                out += Shape.Figure(frame, outline, picture ?: own, line, body)
+                out += Shape.Figure(frame, outline, picture ?: own, line, body, source)
             }
         }
 
@@ -513,6 +531,7 @@ private class PptxReader(private val zip: ZipFile, private val locale: Locale) {
                 top = side("lnT", "top", "insideH", row == 0),
                 right = side("lnR", "right", "insideV", column + columnSpan >= columns),
                 bottom = side("lnB", "bottom", "insideH", row + rowSpan >= rows),
+                source = cell.kid("txBody")?.let(sources::get),
             )
         }
     }
@@ -619,6 +638,10 @@ private fun Frame.inside(box: Frame, innerX: Float, innerY: Float, scaleX: Float
         flipH != box.flipH, flipV != box.flipV,
     )
 }
+
+/** PowerPoint guarda dos versiones de lo que va en `AlternateContent`, y habría que cambiar las dos. */
+private fun Element.isEditable() =
+    BoxText.canEdit(this) && generateSequence(parentNode) { it.parentNode }.none { it.localName == "AlternateContent" }
 
 private fun Element.isHidden() =
     kids().firstNotNullOfOrNull { it.kid("cNvPr") }?.getAttribute("hidden").isOn()

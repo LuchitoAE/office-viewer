@@ -1,16 +1,8 @@
 package dev.aquino.officeviewer.pptx
 
-import java.io.Closeable
-import java.io.File
-import java.util.zip.ZipFile
-
 /** Una presentación lista para dibujar: todo resuelto (temas, patrones, diseños) y en puntos. */
-class Deck(val width: Float, val height: Float, val slides: List<Slide>, private val file: File? = null) : Closeable {
-    private val zip by lazy { file?.let(::ZipFile) }
-
-    /** El contenido de una imagen. Se lee del archivo cada vez: todas juntas pueden no caber en memoria. */
-    @Synchronized
-    fun media(part: String): ByteArray? = zip?.run { getEntry(part)?.let { getInputStream(it).use { input -> input.readBytes() } } }
+class Deck(val width: Float, val height: Float, val slides: List<Slide>) {
+    fun with(index: Int, slide: Slide) = Deck(width, height, slides.toMutableList().also { it[index] = slide })
 
     fun find(query: String): List<SlideMatch> {
         val wanted = query.trim()
@@ -25,12 +17,6 @@ class Deck(val width: Float, val height: Float, val slides: List<Slide>, private
                 }
             }
         }
-    }
-
-    @Synchronized
-    override fun close() {
-        zip?.close()
-        file?.delete()
     }
 }
 
@@ -78,6 +64,8 @@ sealed interface Shape {
         val fill: Fill,
         val line: Line?,
         val text: TextBody?,
+        /** Cuál de los textos de la diapositiva es, o null si no se puede cambiar. */
+        val source: Int? = null,
     ) : Shape
 
     class Table(override val frame: Frame, val columns: List<Float>, val rows: List<Row>) : Shape
@@ -98,6 +86,7 @@ class Cell(
     val top: Line?,
     val right: Line?,
     val bottom: Line?,
+    val source: Int? = null,
 )
 
 /** Los colores son ARGB. */

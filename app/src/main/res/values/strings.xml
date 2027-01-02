@@ -143,4 +143,8 @@
     <string name="number_percent">Porcentaje</string>
     <string name="number_date">Fecha</string>
     <string name="number_text">Texto</string>
+    <string name="box_hint">Toca un texto de la diapositiva para cambiarlo</string>
+    <string name="box_text">Texto de la caja</string>
+    <string name="box_failed">No se puede cambiar este texto sin dañar la diapositiva</string>
+    <string name="box_accept">Aplicar</string>
 </resources>

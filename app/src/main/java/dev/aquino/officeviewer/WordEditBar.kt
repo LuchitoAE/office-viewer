@@ -188,7 +188,7 @@ internal fun <T> Swatches(options: List<T>, shown: (T) -> Color?, current: T, on
     val none = stringResource(R.string.edit_no_color)
     Row(Modifier.padding(bottom = 8.dp)) {
         options.forEachIndexed { i, option ->
-            val label = if (option == null) none else stringResource(R.string.mark_color, i)
+            val label = if (option == null) none else stringResource(R.string.mark_color, if (options[0] == null) i else i + 1)
             val outline = MaterialTheme.colorScheme.run { if (option == current) onSurface else outlineVariant }
             Box(
                 Modifier.size(38.dp).clip(CircleShape).selectable(option == current) { onPick(option) }

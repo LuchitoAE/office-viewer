@@ -1,5 +1,6 @@
 package dev.aquino.officeviewer
 
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import dev.aquino.officeviewer.xlsx.CellPos
@@ -16,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -65,6 +67,20 @@ class ExcelSessionTest {
     private val data = """<row r="1" spans="1:2"><c r="A1"><v>2</v></c><c r="B1"><f t="shared" ref="B1:B2" si="0">A1*2</f><v>4</v></c></row>
         <row r="2"><c r="A2"><v>3</v></c><c r="B2"><f t="shared" si="0"/><v>6</v></c></row>
         <row r="3"><c r="B3"><f>SUM(B1:B2)</f><v>10</v></c><c r="D3" s="1"/></row>"""
+
+    @Test
+    fun formatAfterTypingIsNoticedByTheDraft() {
+        val session = open("""<row r="1"><c r="A1"><v>1</v></c></row>""")
+        val revision = derivedStateOf { System.identityHashCode(session.revision) }
+        session.tap(CellPos(0, 0, 0))
+        session.onInputChange(TextFieldValue("5"))
+        val typed = revision.value
+        session.commit()
+        val applied = revision.value
+        assertNotEquals(typed, applied)
+        session.format(FormatChange(bold = true))
+        assertNotEquals(applied, revision.value)
+    }
 
     @Test
     fun editsRecalculatesAndSaves() {
