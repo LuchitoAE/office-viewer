@@ -204,7 +204,7 @@ Pendientes:
 | v0.7.0 | Texto sobre la página en PDF; en Word, títulos, tamaño, colores, alineación, listas numeradas, tablas y reemplazar |
 | v0.8.0 | Lector de PowerPoint |
 
-Probado en emuladores con Android 9 y 16. El usuario abrió la v0.4.0 y le funcionó bien. Sin probar: Android 10–15 y PDF muy grandes.
+Probado en emuladores con Android 9 y 16 y, la v0.8.0, en un teléfono con Android 13 (los cuatro formatos, edición y guardado). Sin probar: Android 10–12, 14 y 15, y PDF muy grandes.
 
 Guardado de anotaciones contrastado con 1134 PDF de prueba de pdf.js: 1104 se guardan; el resto están dañados o piden contraseña. Las copias se revisaron con PDFium.
 
