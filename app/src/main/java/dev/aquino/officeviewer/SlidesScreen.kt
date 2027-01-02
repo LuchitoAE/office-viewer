@@ -298,7 +298,6 @@ private fun SlideView(
     val byPara = remember(matches) { matches.groupBy { it.para } }
     // Como imagen ya pintada se desplaza con fluidez; ampliada ocuparía demasiada memoria.
     val layer = if (zoomed) CompositingStrategy.Auto else CompositingStrategy.Offscreen
-    val accent = MaterialTheme.colorScheme.primary
     val taps = if (!session.editing) Modifier else Modifier.pointerInput(index) {
         detectTapGestures { point ->
             val box = painter?.boxes?.lastOrNull { it.contains(point.x / size.width * deck.width, point.y / size.height * deck.height) }
@@ -323,7 +322,7 @@ private fun SlideView(
                 rotate(box.rotation, Offset(box.area.centerX(), box.area.centerY())) {
                     val unit = deck.width / size.width * density
                     drawRect(
-                        accent.copy(alpha = if (chosen) 1f else 0.45f), Offset(box.area.left, box.area.top), Size(box.area.width(), box.area.height()),
+                        BOX_COLOR.copy(alpha = if (chosen) 1f else 0.7f), Offset(box.area.left, box.area.top), Size(box.area.width(), box.area.height()),
                         style = Stroke(
                             (if (chosen) 2f else 1f) * unit,
                             pathEffect = if (chosen) null else PathEffect.dashPathEffect(floatArrayOf(4f * unit, 4f * unit)),
@@ -386,6 +385,8 @@ private fun BoxEditor(session: SlidesSession) = Surface {
     }
 }
 
+/** Las diapositivas suelen ser claras también con el tema oscuro: el color del tema no se vería. */
+private val BOX_COLOR = Color(0xFF1976D2)
 private val SLIDE_SIZES = listOf(10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 54, 66)
 private val SLIDE_COLORS = listOf<Int?>(0x000000, 0xFFFFFF, 0x7F7F7F, 0xC00000, 0xED7D31, 0x2E7D32, 0x1565C0, 0x7030A0)
 

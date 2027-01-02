@@ -203,9 +203,9 @@ Pendientes:
 | v0.6.0 | Edición de celdas en Excel con recálculo de fórmulas, en una copia |
 | v0.7.0 | Texto sobre la página en PDF; en Word, títulos, tamaño, colores, alineación, listas numeradas, tablas y reemplazar |
 | v0.8.0 | Lector de PowerPoint |
-| v0.9.0 (sin publicar) | Recuperar lo no guardado; filas y formatos en Excel; textos de PowerPoint; abrir .doc y .xls |
+| v0.9.0 | Recuperar lo no guardado; filas y formatos en Excel; textos de PowerPoint; abrir .doc y .xls |
 
-Probado en emuladores con Android 9 y 16 y, la v0.8.0, en un teléfono con Android 13 (los cuatro formatos, edición y guardado). Sin probar: Android 10–12, 14 y 15, y PDF muy grandes.
+Probado en emuladores con Android 9 y 16 y, las v0.8.0 y v0.9.0, en un teléfono con Android 13 (los cuatro formatos, los antiguos, edición, recuperación y guardado). Sin probar: Android 10–12, 14 y 15, y PDF muy grandes.
 
 Guardado de anotaciones contrastado con 1134 PDF de prueba de pdf.js: 1104 se guardan; el resto están dañados o piden contraseña. Las copias se revisaron con PDFium.
 

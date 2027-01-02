@@ -69,7 +69,7 @@ App Android nativa para ver documentos de oficina, offline y de uso personal, di
 
 ## Siguiente
 
-La v0.9.0 está terminada en `main` y probada en los dos emuladores, pero sin publicar ni probar en el teléfono del usuario. Falta, en este orden: probarla ahí por USB y publicarla con `scripts/release.sh`. Después, que elija: ideas sin proponer aún son contraseñas de Office, .ppt, e insertar columnas en Excel.
+La v0.9.0 está publicada y probada en el teléfono del usuario. Después, que elija: ideas sin proponer aún son contraseñas de Office, .ppt, e insertar columnas en Excel.
 
 La arquitectura multi-módulo con `DocumentHandler`, Hilt y Room de `PLAN.md` §7 no se ha aplicado: con un módulo y cuatro formatos no hace falta.
 
