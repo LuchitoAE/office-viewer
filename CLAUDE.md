@@ -55,7 +55,7 @@ AGP 9 trae Kotlin integrado: no aplicar `org.jetbrains.kotlin.android`. El `clas
 
 ## Probar
 
-Probar los cambios de pantalla en los dos emuladores: `android9` ha destapado fallos que no salen en Android 16. Medir la fluidez en release, porque debug va unas cuatro veces más lento. Probar también en release: un fallo del lector de fórmulas solo salía optimizado y en Android 16. Para `Evaluator`, comparar sus resultados con los guardados en los `.xlsx` del corpus de POI (deben coincidir todos salvo `TODAY`/`NOW`). Para los lectores, el corpus de `test-data/` de Apache POI (`document`, `spreadsheet`, `slideshow`) trae cientos de archivos difíciles; los que se rechazan deben ser solo los corruptos, cifrados o con DOCTYPE. Muchos .pptx traen `docProps/thumbnail.jpeg`, la primera diapositiva dibujada por PowerPoint: sirve de referencia. Para guardar PDF, `test/pdfs` de pdf.js: contrastar las copias con otro motor (`pypdfium2`), no solo con PdfBox.
+En un Xiaomi, `adb shell input` exige activar «Depuración USB (Ajustes de seguridad)»; el zoom con dos dedos necesita root (`sendevent`), así que solo se prueba en emulador. Probar los cambios de pantalla en los dos emuladores: `android9` ha destapado fallos que no salen en Android 16. Medir la fluidez en release, porque debug va unas cuatro veces más lento. Probar también en release: un fallo del lector de fórmulas solo salía optimizado y en Android 16. Para `Evaluator`, comparar sus resultados con los guardados en los `.xlsx` del corpus de POI (deben coincidir todos salvo `TODAY`/`NOW`). Para los lectores, el corpus de `test-data/` de Apache POI (`document`, `spreadsheet`, `slideshow`) trae cientos de archivos difíciles; los que se rechazan deben ser solo los corruptos, cifrados o con DOCTYPE. Muchos .pptx traen `docProps/thumbnail.jpeg`, la primera diapositiva dibujada por PowerPoint: sirve de referencia. Para guardar PDF, `test/pdfs` de pdf.js: contrastar las copias con otro motor (`pypdfium2`), no solo con PdfBox.
 
 ## Qué es
 
@@ -63,7 +63,13 @@ App Android nativa para ver documentos de oficina, offline y de uso personal, di
 
 ## Siguiente
 
-Nada acordado. Ideas: mejorar lo que el usuario eche en falta al usarla, editar texto en PowerPoint, abrir .doc/.xls antiguos. La arquitectura multi-módulo con `DocumentHandler`, Hilt y Room de `PLAN.md` §7 no se ha aplicado: con un módulo y cuatro formatos no hace falta.
+La v0.8.0 está publicada y probada en el teléfono del usuario. Propuesto, a falta de que elija, en este orden:
+
+1. No perder los cambios sin guardar si Android cierra la app (recomendado).
+2. Excel: insertar y borrar filas, y cambiar formatos (negrita, color, moneda).
+3. Editar texto en PowerPoint.
+4. Abrir .doc y .xls antiguos.
+ La arquitectura multi-módulo con `DocumentHandler`, Hilt y Room de `PLAN.md` §7 no se ha aplicado: con un módulo y cuatro formatos no hace falta.
 
 ## Restricciones
 
