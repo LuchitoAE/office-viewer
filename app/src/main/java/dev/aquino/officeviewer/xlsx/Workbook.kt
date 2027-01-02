@@ -45,9 +45,6 @@ data class CellRange(val top: Int, val left: Int, val bottom: Int, val right: In
 /** Aspecto y formato numérico de una celda. */
 class CellFormat(val style: CellStyle, val number: NumberFormat, val locked: Boolean = true)
 
-/** Formato que no estaba en el archivo: copia de [base] con otro formato numérico. */
-data class AddedFormat(val base: Int, val code: String, val id: Int?)
-
 class Table(val name: String, val range: CellRange, val headerRows: Int, val totalRows: Int, val columns: List<String>)
 
 /** Formatos de las celdas vacías, que no se guardan como celdas para no ocupar memoria. */
@@ -83,7 +80,12 @@ class SheetLayout(
     /** Cabeceras de tabla y tablas dinámicas: cambiarlas por separado daña el archivo. */
     val fixed: List<CellRange> = emptyList(),
     val protected: Boolean = false,
-)
+    val pivots: List<CellRange> = emptyList(),
+    /** Zonas que ocupan las fórmulas matriciales. */
+    val arrays: List<CellRange> = emptyList(),
+) {
+    fun isEmptyFrom(row: Int) = rowHeights.keys.none { it >= row } && (tables.map { it.range } + pivots).none { it.bottom >= row }
+}
 
 class Sheet(
     val name: String,
@@ -101,13 +103,15 @@ class Sheet(
     val frozenRows get() = layout.frozenRows
     val frozenColumns get() = layout.frozenColumns
 
-    val rowCount = (maxOf((rows.keys.maxOrNull() ?: 0) + 1, merges.maxOfOrNull { it.bottom + 1 } ?: 0, frozenRows + 1) +
-        if (spare) 30 else 0).coerceAtMost(MAX_ROW + 1)
-    val columnCount = (maxOf(
+    /** Filas y columnas hasta la última con algo. */
+    val usedRows = maxOf((rows.keys.maxOrNull() ?: 0) + 1, merges.maxOfOrNull { it.bottom + 1 } ?: 0, frozenRows + 1)
+    val usedColumns = maxOf(
         (rows.values.maxOfOrNull { row -> row.keys.maxOrNull() ?: 0 } ?: 0) + 1,
         merges.maxOfOrNull { it.right + 1 } ?: 0,
         frozenColumns + 1,
-    ) + if (spare) 10 else 0).coerceAtMost(MAX_COLUMN + 1)
+    )
+    val rowCount = (usedRows + if (spare) 30 else 0).coerceAtMost(MAX_ROW + 1)
+    val columnCount = (usedColumns + if (spare) 10 else 0).coerceAtMost(MAX_COLUMN + 1)
 
     /** Dónde empieza cada fila o columna; el último valor es el tamaño total. */
     val rowStarts: DoubleArray = previous?.rowStarts?.takeIf { it.size == rowCount + 1 }
@@ -168,13 +172,14 @@ class Workbook(
 
     fun withSpare(spare: Boolean) = copy(all.map { it.withSpare(spare) })
 
-    /** El formato [base] con otro formato numérico, y el libro que lo contiene. */
-    fun withFormat(base: Int, code: String, id: Int?): Pair<Workbook, Int> {
-        val wanted = AddedFormat(base, code, id)
+    /** El formato [base] con [change], y el libro que lo contiene. */
+    fun withFormat(base: Int, change: FormatChange): Pair<Workbook, Int> {
         val original = formats.size - added.size
+        val previous = added.getOrNull(base - original)
+        val wanted = if (previous == null) AddedFormat(base, change) else AddedFormat(previous.base, previous.change then change)
         added.indexOf(wanted).takeIf { it >= 0 }?.let { return this to original + it }
         val from = formats.getOrNull(base) ?: CellFormat(CellStyle(), NumberFormat("General", locale))
-        val new = CellFormat(from.style, NumberFormat(code, locale, date1904), from.locked)
+        val new = CellFormat(change.on(from.style), change.code?.let { NumberFormat(it, locale, date1904) } ?: from.number, from.locked)
         return Workbook(all, formats + new, added + wanted, names, locale, date1904) to formats.size
     }
 

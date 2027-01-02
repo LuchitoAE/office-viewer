@@ -72,7 +72,7 @@
     </plurals>
     <string name="edit_undo">Deshacer</string>
     <string name="edit_redo">Rehacer</string>
-    <string name="cell_hint">Toca una celda para escribir en ella</string>
+    <string name="cell_hint">Toca una celda para escribir en ella. Para elegir varias, mantén pulsado y arrastra, o toca el número de la fila.</string>
     <string name="cell_content">Contenido de la celda</string>
     <string name="cell_accept">Aceptar y bajar</string>
     <string name="keyboard_digits">Teclado numérico</string>
@@ -127,4 +127,20 @@
     <string name="recover_title">Cambios sin guardar</string>
     <string name="recover_text">La app se cerró antes de que guardaras «%1$s». ¿Quieres recuperar los cambios?</string>
     <string name="recover_yes">Recuperar</string>
+    <string name="rows">Filas</string>
+    <string name="rows_above">Insertar encima</string>
+    <string name="rows_below">Insertar debajo</string>
+    <string name="rows_delete">Eliminar</string>
+    <string name="rows_table">Esas filas son parte de una tabla que quedaría rota</string>
+    <string name="rows_array">Hay una fórmula que ocupa varias filas y no se puede partir</string>
+    <string name="rows_pivot">Hay una tabla dinámica y no se puede partir</string>
+    <string name="rows_full">La hoja no admite más filas</string>
+    <string name="rows_failed">No se puede hacer ese cambio sin dañar el archivo</string>
+    <string name="edit_fill_color">Color de fondo</string>
+    <string name="number_format">Formato del número</string>
+    <string name="number_general">Automático</string>
+    <string name="number_plain">Número con decimales</string>
+    <string name="number_percent">Porcentaje</string>
+    <string name="number_date">Fecha</string>
+    <string name="number_text">Texto</string>
 </resources>

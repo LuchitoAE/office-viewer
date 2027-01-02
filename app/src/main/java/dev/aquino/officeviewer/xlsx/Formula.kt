@@ -116,6 +116,33 @@ fun shiftFormula(formula: String, rows: Int, columns: Int): String = tokenize(fo
     token.text.substring(0, bang) + moved.joinToString(":")
 }
 
+/**
+ * Cambia las filas de las referencias de [formula]. [change] recibe lo que lleva delante la referencia,
+ * el nombre de su hoja (null si no lo dice) y sus filas; devuelve las nuevas, un texto que la sustituye
+ * entera o null para dejarla igual. Las columnas enteras y los otros libros no se tocan.
+ */
+internal fun mapReferences(formula: String, change: (prefix: String, sheet: String?, rows: IntRange) -> Any?): String =
+    tokenize(formula).joinToString("") { token ->
+        if (token.kind != Kind.REF) return@joinToString token.text
+        val bang = token.text.lastIndexOf('!') + 1
+        val prefix = token.text.substring(0, bang)
+        if ('[' in prefix) return@joinToString token.text
+        val cells = token.text.substring(bang).split(':')
+        val ends = cells.map(::parts)
+        val rows = ends.map { it.second?.index ?: return@joinToString token.text }
+        val sheet = prefix.dropLast(1).removeSurrounding("'").replace("''", "'").ifEmpty { null }
+        when (val new = change(prefix, sheet, rows.min()..rows.max())) {
+            null -> token.text
+            is IntRange -> prefix + ends.indices.joinToString(":") { i ->
+                val (column, row) = ends[i]
+                // Los extremos pueden estar escritos al revés.
+                val to = if (rows[i] == rows.min()) new.first else new.last
+                column?.let { (if (it.dollar) "$" else "") + columnName(it.index) }.orEmpty() + (if (row!!.dollar) "$" else "") + (to + 1)
+            }
+            else -> new.toString()
+        }
+    }
+
 fun parseFormula(formula: String): Expr = Parser(tokenize(formula).filter { it.kind != Kind.SPACE }).parse()
 
 private class Parser(private val tokens: List<Token>) {

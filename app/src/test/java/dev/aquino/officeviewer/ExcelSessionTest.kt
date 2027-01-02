@@ -3,6 +3,9 @@ package dev.aquino.officeviewer
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import dev.aquino.officeviewer.xlsx.CellPos
+import dev.aquino.officeviewer.xlsx.CellStyle
+import dev.aquino.officeviewer.xlsx.FormatChange
+import dev.aquino.officeviewer.xlsx.Paint
 import dev.aquino.officeviewer.xlsx.XlsxReader
 import java.io.File
 import java.util.Locale
@@ -194,5 +197,62 @@ class ExcelSessionTest {
         assertTrue(recovered.unsaved)
         recovered.saved()
         assertFalse(recovered.unsaved)
+    }
+
+    @Test
+    fun formatsCellsAndUndoes() {
+        val session = open(data)
+        session.tap(at("A1"))
+        session.selectTo(at("C2")) // la C está vacía
+        session.format(FormatChange(bold = true, fill = Paint(0xFFEB3B), code = "0.00"))
+        session.format(FormatChange(bold = false, italic = true, color = Paint(0xC00000), align = CellStyle.Align.CENTER))
+        assertEquals(listOf("2.00", "6.00"), listOf("A1", "B2").map { session.text(it) })
+        val (file, xml) = session.saved()
+        assertTrue(xml, "<c s=\"3\" r=\"A1\"><v>2</v></c>" in xml)
+        val saved = XlsxReader.read(file, Locale.US)
+        val style = saved.cell(at("B2"))!!.style
+        assertEquals(CellStyle(italic = true, color = 0xC00000, fill = 0xFFEB3B, align = CellStyle.Align.CENTER), style)
+        assertEquals("A2*2", saved.cell(at("B2"))!!.formula)
+        session.format(FormatChange(fill = Paint(null)))
+        session.saved()
+        session.undo()
+        session.undo()
+        session.undo()
+        assertEquals("2", session.text("A1"))
+        assertEquals(CellStyle(), session.workbook.cell(at("A1"))!!.style)
+    }
+
+    @Test
+    fun insertsAndDeletesRowsBetweenOtherChanges() {
+        val session = open(data)
+        session.write("A1", "5")
+        session.tap(at("A2"))
+        session.insertRows(below = false)
+        assertEquals(listOf("5", null, "3", "16"), listOf("A1", "A2", "A3", "B4").map { session.text(it) })
+        assertEquals("SUM(B1:B3)", session.workbook.cell(at("B4"))!!.formula)
+        session.write("B2", "100")
+        assertEquals("116", session.text("B4"))
+        val (file, _) = session.saved()
+        assertFalse(session.unsaved)
+        assertEquals("116", XlsxReader.read(file, Locale.US).cell(at("B4"))!!.text)
+        session.tap(at("A1"))
+        session.deleteRows()
+        assertEquals(listOf("100", "6", "106"), listOf("B1", "B2", "B3").map { session.text(it) })
+        repeat(3) { session.undo() }
+        assertEquals(listOf("5", "3", "16"), listOf("A1", "A2", "B3").map { session.text(it) })
+        session.undo()
+        assertEquals("10", session.text("B3"))
+        repeat(4) { session.redo() }
+        assertEquals("106", session.text("B3"))
+        assertEquals("106", XlsxReader.read(session.saved().first, Locale.US).cell(at("B3"))!!.text)
+    }
+
+    @Test
+    fun deletingWhatAFormulaReadsBreaksIt() {
+        val session = open("""<row r="1"><c r="A1"><v>2</v></c></row><row r="2"><c r="A2"><f>A1+1</f><v>3</v></c></row>""")
+        session.tap(at("A1"))
+        session.deleteRows()
+        assertEquals("#REF!", session.text("A1"))
+        assertEquals("#REF!+1", session.workbook.cell(at("A1"))!!.formula)
     }
 }

@@ -57,7 +57,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
 
 private val SIZES = listOf(9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48)
-private val TEXT_COLORS = listOf(null, 0x000000, 0x7F7F7F, 0xC00000, 0xED7D31, 0x2E7D32, 0x1565C0, 0x7030A0)
+internal val TEXT_COLORS = listOf(null, 0x000000, 0x7F7F7F, 0xC00000, 0xED7D31, 0x2E7D32, 0x1565C0, 0x7030A0)
 private val HIGHLIGHT_NAMES = listOf(null, "yellow", "green", "cyan", "magenta", "lightGray")
 private val STYLE_NAMES = listOf(
     R.string.style_normal, R.string.style_title, R.string.style_subtitle,
@@ -65,9 +65,9 @@ private val STYLE_NAMES = listOf(
 )
 private val TABLES = listOf(2 to 2, 3 to 2, 3 to 3, 4 to 4, 6 to 3)
 
-private class AlignOption(val value: String, @param:StringRes val label: Int, @param:DrawableRes val icon: Int)
+internal class AlignOption(val value: String, @param:StringRes val label: Int, @param:DrawableRes val icon: Int)
 
-private val ALIGNMENTS = listOf(
+internal val ALIGNMENTS = listOf(
     AlignOption("left", R.string.align_left, R.drawable.ic_align_left),
     AlignOption("center", R.string.align_center, R.drawable.ic_align_center),
     AlignOption("right", R.string.align_right, R.drawable.ic_align_right),
@@ -168,7 +168,7 @@ private fun FormatButtons(session: WordSession) {
 }
 
 @Composable
-private fun Menu(label: @Composable () -> Unit, @StringRes description: Int, items: @Composable (close: () -> Unit) -> Unit) {
+internal fun Menu(label: @Composable () -> Unit, @StringRes description: Int, items: @Composable (close: () -> Unit) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val name = stringResource(description)
     Box {
@@ -179,12 +179,12 @@ private fun Menu(label: @Composable () -> Unit, @StringRes description: Int, ite
 }
 
 @Composable
-private fun Choice(@StringRes label: Int, selected: Boolean = false, onClick: () -> Unit) =
+internal fun Choice(@StringRes label: Int, selected: Boolean = false, onClick: () -> Unit) =
     DropdownMenuItem(text = { Text(stringResource(label), fontWeight = if (selected) FontWeight.Bold else null) }, onClick = onClick)
 
 /** Muestras de color; null quita el color. */
 @Composable
-private fun <T> Swatches(options: List<T>, shown: (T) -> Color?, current: T, onPick: (T) -> Unit) {
+internal fun <T> Swatches(options: List<T>, shown: (T) -> Color?, current: T, onPick: (T) -> Unit) {
     val none = stringResource(R.string.edit_no_color)
     Row(Modifier.padding(bottom = 8.dp)) {
         options.forEachIndexed { i, option ->
@@ -204,7 +204,7 @@ private fun <T> Swatches(options: List<T>, shown: (T) -> Color?, current: T, onP
 }
 
 @Composable
-private fun FormatButton(letter: String, @StringRes label: Int, on: Boolean, style: SpanStyle, onChange: (Boolean) -> Unit) {
+internal fun FormatButton(letter: String, @StringRes label: Int, on: Boolean, style: SpanStyle, onChange: (Boolean) -> Unit) {
     val description = stringResource(label)
     IconToggleButton(on, onChange, Modifier.semantics { contentDescription = description }) {
         Text(

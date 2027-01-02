@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberScrollable2DState
 import androidx.compose.foundation.gestures.scrollable2D
@@ -278,16 +279,30 @@ fun SheetScreen(
                     scroll = new.limit(scroll + from / old - from / new.unit)
                 }
                 .scrollable2D(scrollState)
-                .pointerInput(sheet) {
+                .pointerInput(sheet, session.editing) {
+                    fun grid() = Grid(sheet, scroll, density * zoom, density, size)
                     detectTapGestures { point ->
-                        val cell = Grid(sheet, scroll, density * zoom, density, size).cellAt(point)
+                        val cell = grid().cellAt(point)
                         if (!session.editing) viewed = cell
-                        else cell?.let { (row, column) -> session.tap(CellPos(position, row, column)) }
+                        else if (cell != null) session.tap(CellPos(position, cell.first, cell.second))
+                        else grid().headerAt(point)?.let { (row, column) ->
+                            if (row != null) session.selectRow(position, row) else if (column != null) session.selectColumn(position, column)
+                        }
                     }
+                }
+                // Mantener pulsado y arrastrar elige varias celdas.
+                .pointerInput(position, session.editing) {
+                    if (!session.editing) return@pointerInput
+                    fun cellAt(point: Offset) = Grid(session.workbook.all[position], scroll, density * zoom, density, size).cellAt(point)
+                        ?.let { (row, column) -> CellPos(position, row, column) }
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { point -> cellAt(point)?.let(session::startSelection) },
+                        onDrag = { change, _ -> change.consume(); cellAt(change.position)?.let(session::selectTo) },
+                    )
                 }
                 .semantics { contentDescription = description },
         ) {
-            SheetPainter(this, grid, measurer, colors, found, selected).draw()
+            SheetPainter(this, grid, measurer, colors, found, selected, session.selection.takeIf { session.editing && active?.sheet == position }).draw()
         }
     }
 }
@@ -301,11 +316,14 @@ private fun CellEditor(session: ExcelSession) {
         Text(stringResource(R.string.cell_hint), Modifier.padding(16.dp))
         return
     }
+    SheetFormatBar(session)
     val focus = remember { FocusRequester() }
     var digits by rememberSaveable { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        val area = session.selection?.takeIf { it.top != it.bottom || it.left != it.right }
         Text(
-            columnName(active.column) + (active.row + 1),
+            if (area == null) columnName(active.column) + (active.row + 1)
+            else "${columnName(area.left)}${area.top + 1}:${columnName(area.right)}${area.bottom + 1}",
             Modifier.padding(end = 12.dp),
             color = MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.Bold,
@@ -422,15 +440,29 @@ private class Grid(val sheet: Sheet, val scroll: Offset, val unit: Float, densit
     )
 
     fun cellAt(point: Offset): Pair<Int, Int>? {
-        val x = (point.x - headerWidth) / unit
-        val y = (point.y - headerHeight) / unit
-        if (x < 0 || y < 0) return null
-        val sheetX = if (x < frozenWidth) x.toDouble() else x.toDouble() + scroll.x
-        val sheetY = if (y < frozenHeight) y.toDouble() else y.toDouble() + scroll.y
-        if (sheetX >= sheet.columnStarts.last() || sheetY >= sheet.rowStarts.last()) return null
-        val row = indexAt(sheet.rowStarts, sheetY)
-        val column = indexAt(sheet.columnStarts, sheetX)
+        if (point.x < headerWidth || point.y < headerHeight) return null
+        val row = cellRow(point.y) ?: return null
+        val column = cellColumn(point.x) ?: return null
         return sheet.mergeAt(row, column)?.let { it.top to it.left } ?: (row to column)
+    }
+
+    /** Fila o columna cuya cabecera está en [point]. */
+    fun headerAt(point: Offset): Pair<Int?, Int?>? = when {
+        point.x < headerWidth && point.y > headerHeight -> cellRow(point.y)?.let { it to null }
+        point.y < headerHeight && point.x > headerWidth -> cellColumn(point.x)?.let { null to it }
+        else -> null
+    }
+
+    private fun cellRow(y: Float): Int? {
+        val at = (y - headerHeight) / unit
+        val inSheet = if (at < frozenHeight) at.toDouble() else at.toDouble() + scroll.y
+        return if (inSheet >= sheet.rowStarts.last()) null else indexAt(sheet.rowStarts, inSheet)
+    }
+
+    private fun cellColumn(x: Float): Int? {
+        val at = (x - headerWidth) / unit
+        val inSheet = if (at < frozenWidth) at.toDouble() else at.toDouble() + scroll.x
+        return if (inSheet >= sheet.columnStarts.last()) null else indexAt(sheet.columnStarts, inSheet)
     }
 
     /** Desplazamiento que deja la celda centrada, o el actual si ya se ve entera. */
@@ -457,6 +489,7 @@ private class SheetPainter(
     private val colors: SheetColors,
     private val found: Set<Pair<Int, Int>>,
     private val selected: Pair<Int, Int>?,
+    private val chosen: CellRange?,
 ) {
     private val sheet = grid.sheet
     private val padding = 3 * grid.unit
@@ -530,6 +563,16 @@ private class SheetPainter(
                 val area = mergeArea(merge)
                 sheet.rows[merge.top]?.get(merge.left)?.takeIf { it.text.isNotEmpty() }
                     ?.let { text(it, area, area, merge.top to merge.left in found) }
+            }
+            chosen?.takeIf { it.top != it.bottom || it.left != it.right }?.let {
+                val top = maxOf(it.top, rows.first)
+                val left = maxOf(it.left, columns.first)
+                val bottom = minOf(it.bottom, rows.last)
+                val right = minOf(it.right, columns.last)
+                if (top <= bottom && left <= right) {
+                    val zone = Rect(cellArea(top, left).topLeft, cellArea(bottom, right).bottomRight)
+                    drawRect(colors.selection.copy(alpha = 0.18f), zone.topLeft, zone.size)
+                }
             }
             selected?.let { (row, column) ->
                 val chosen = merges.find { it.top == row && it.left == column }?.let(::mergeArea)

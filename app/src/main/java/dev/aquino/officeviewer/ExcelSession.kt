@@ -1,6 +1,7 @@
 package dev.aquino.officeviewer
 
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -8,19 +9,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import dev.aquino.officeviewer.xlsx.CellInput
+import dev.aquino.officeviewer.xlsx.CellFormat
 import dev.aquino.officeviewer.xlsx.CellPos
+import dev.aquino.officeviewer.xlsx.CellRange
 import dev.aquino.officeviewer.xlsx.CellStyle
+import dev.aquino.officeviewer.xlsx.FormatChange
 import dev.aquino.officeviewer.xlsx.FormulaException
 import dev.aquino.officeviewer.xlsx.InputReader
 import dev.aquino.officeviewer.xlsx.NumberFormat
 import dev.aquino.officeviewer.xlsx.Recalculator
+import dev.aquino.officeviewer.xlsx.RowsBlocked
 import dev.aquino.officeviewer.xlsx.SheetCell
 import dev.aquino.officeviewer.xlsx.Workbook
 import dev.aquino.officeviewer.xlsx.XlsxReader
+import dev.aquino.officeviewer.xlsx.afterShift
 import dev.aquino.officeviewer.xlsx.columnName
 import dev.aquino.officeviewer.xlsx.storable
+import dev.aquino.officeviewer.xlsx.verifiedShift
 import dev.aquino.officeviewer.xlsx.verifiedXlsx
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,20 +36,31 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Un libro abierto y su edición. [source] es una copia temporal del archivo tal como se abrió: cada
- * guardado parte de ella y le pone todos los cambios. Vive en el ViewModel, como las de Word y PDF.
+ * Un libro abierto y su edición. `source` es una copia temporal del archivo tal como se abrió: cada
+ * guardado parte de ella y le pone todos los cambios. Insertar o borrar filas hace otra copia, con las
+ * filas ya movidas, de la que se parte desde entonces. Vive en el ViewModel, como las de Word y PDF.
  */
 class ExcelSession(
-    private val original: Workbook,
-    private val source: File,
+    original: Workbook,
+    source: File,
     private val scope: CoroutineScope,
     private val worker: CoroutineDispatcher = Dispatchers.Default,
     /** Resultados que faltaban en el archivo, ya calculados. */
-    private val completed: Map<CellPos, SheetCell?> = emptyMap(),
+    completed: Map<CellPos, SheetCell?> = emptyMap(),
     recovered: Boolean = false,
     typed: HalfTyped? = null,
 ) : CopySession {
-    private class Step(val before: Map<CellPos, SheetCell?>, val after: Map<CellPos, SheetCell?>)
+    private sealed interface Step
+    private class CellStep(val before: Map<CellPos, SheetCell?>, val after: Map<CellPos, SheetCell?>) : Step
+
+    /** Filas movidas: se pasa de un archivo a otro. */
+    private class RowStep(val before: Stage, val bookBefore: Workbook, val after: Stage, val bookAfter: Workbook) : Step
+
+    /** Un archivo del que se parte, lo que contiene y los resultados que le faltaban. */
+    private class Stage(val original: Workbook, val source: File, val completed: Map<CellPos, SheetCell?>)
+
+    private var stage = Stage(original, source, completed)
+    private val files = arrayListOf(source)
 
     var workbook by mutableStateOf(original.with(completed))
         private set
@@ -49,6 +68,17 @@ class ExcelSession(
         private set
     var active by mutableStateOf<CellPos?>(null)
         private set
+
+    /** La esquina opuesta a [active], si hay varias celdas elegidas. */
+    private var corner by mutableStateOf<CellPos?>(null)
+
+    /** Celdas elegidas, para darles formato o mover sus filas. */
+    val selection: CellRange?
+        get() = active?.let { from ->
+            val to = corner ?: from
+            CellRange(minOf(from.row, to.row), minOf(from.column, to.column), maxOf(from.row, to.row), maxOf(from.column, to.column))
+        }
+
     var input by mutableStateOf(TextFieldValue())
         private set
 
@@ -69,7 +99,7 @@ class ExcelSession(
 
     private var undoable by mutableStateOf(emptyList<Step>())
     private var redoable by mutableStateOf(emptyList<Step>())
-    private var savedAt by mutableStateOf(if (recovered) Step(emptyMap(), emptyMap()) else null)
+    private var savedAt by mutableStateOf<Step?>(if (recovered) CellStep(emptyMap(), emptyMap()) else null)
     val canUndo get() = (undoable.isNotEmpty() || typing) && !busy
     val canRedo get() = redoable.isNotEmpty() && !busy
 
@@ -142,7 +172,154 @@ class ExcelSession(
 
     fun cancelTyping() = select(active)
 
+    /** Empieza a elegir varias celdas por [at]. */
+    fun startSelection(at: CellPos) = commit { select(at) }
+
+    /** Amplía lo elegido desde la celda activa hasta [at]. */
+    fun selectTo(at: CellPos) {
+        val from = active
+        if (busy || saving || from == null || from.sheet != at.sheet) return
+        commit { corner = at.takeIf { it != from } }
+    }
+
+    fun selectRow(sheet: Int, row: Int) = commit {
+        select(CellPos(sheet, row, 0))
+        corner = CellPos(sheet, row, workbook.all[sheet].usedColumns - 1)
+    }
+
+    fun selectColumn(sheet: Int, column: Int) = commit {
+        select(CellPos(sheet, 0, column))
+        corner = CellPos(sheet, workbook.all[sheet].usedRows - 1, column)
+    }
+
+    /** Aspecto y formato numérico de la celda activa. */
+    val format: CellFormat?
+        get() = active?.let { at -> workbook.formats.getOrNull(workbook.all[at.sheet].formatAt(at.row, at.column)) }
+
+    /** Da formato a las celdas elegidas. */
+    fun format(change: FormatChange) = commit {
+        val from = active ?: return@commit
+        val area = selection ?: return@commit
+        val sheet = workbook.all[from.sheet]
+        problem = when {
+            sheet.layout.protected -> R.string.cell_protected
+            workbook.formats.isEmpty() -> R.string.rows_failed
+            else -> null
+        }
+        if (problem != null) return@commit
+        working {
+            var book = workbook
+            val cells = HashMap<CellPos, SheetCell?>()
+            val general = NumberFormat("General", book.locale)
+            for (row in area.top..area.bottom) for (column in area.left..area.right) {
+                val merge = sheet.mergeAt(row, column)
+                if (merge != null && (merge.top != row || merge.left != column)) continue
+                val old = sheet.cell(row, column)
+                val (next, index) = book.withFormat(sheet.formatAt(row, column), change)
+                book = next
+                val look = book.formats[index]
+                val text = XlsxReader.shownText(old?.value, old?.formula, look.number.takeIf { old?.value is Double } ?: general)
+                cells[CellPos(from.sheet, row, column)] = SheetCell(
+                    text, look.style, old?.isNumber == true, old?.formula, old?.value, index, old?.inArray == true, old?.edited == true,
+                )
+            }
+            val new = book.with(cells)
+            val step = CellStep(cells.keys.associateWith(workbook::cell), cells);
+            {
+                workbook = new
+                done(step)
+            }
+        }
+    }
+
+    /** Inserta tantas filas como haya elegidas, encima o debajo de ellas. */
+    fun insertRows(below: Boolean) = moveRows { if (below) it.bottom + 1 to it.bottom - it.top + 1 else it.top to it.bottom - it.top + 1 }
+
+    fun deleteRows() = moveRows { it.top to it.top - it.bottom - 1 }
+
+    private fun moveRows(change: (CellRange) -> Pair<Int, Int>) = commit {
+        val from = active ?: return@commit
+        val (at, count) = selection?.let(change) ?: return@commit
+        val sheet = workbook.all[from.sheet]
+        if (sheet.layout.protected) {
+            problem = R.string.cell_protected
+            return@commit
+        }
+        // Por debajo de lo escrito no hay nada que mover.
+        if (at >= sheet.usedRows && sheet.layout.isEmptyFrom(at)) return@commit
+        val before = stage
+        val bookBefore = workbook
+        val write = draft()
+        working {
+            val current = File.createTempFile("book", null, before.source.parentFile)
+            val moved = File.createTempFile("book", null, before.source.parentFile)
+            try {
+                write(current)
+                val book = XlsxReader.read(current, bookBefore.locale)
+                val new = verifiedShift(current, book, from.sheet, at, count, moved)
+                val results = afterShift(book, new, from.sheet, at, count)
+                val after = Stage(new, moved, results)
+                val bookAfter = new.with(results).withSpare(true);
+                {
+                    files += moved
+                    done(RowStep(before, bookBefore, after, bookAfter))
+                    enter(after, bookAfter)
+                }
+            } catch (e: Throwable) {
+                moved.delete()
+                throw e
+            } finally {
+                current.delete()
+            }
+        }
+    }
+
+    private fun enter(new: Stage, book: Workbook) {
+        stage = new
+        workbook = book
+        recalculator = null
+        val at = active ?: return
+        val sheet = book.all[at.sheet]
+        select(at.copy(row = at.row.coerceAtMost(sheet.rowCount - 1), column = at.column.coerceAtMost(sheet.columnCount - 1)))
+    }
+
+    private fun done(step: Step) {
+        undoable = undoable + step
+        redoable = emptyList()
+    }
+
+    /** Hace [work] fuera del hilo principal, sin admitir cambios mientras, y luego lo que devuelva. */
+    private fun working(work: () -> (() -> Unit)) {
+        busy = true
+        scope.launch {
+            try {
+                val finish = withContext(worker) { work() }
+                busy = false
+                finish()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RowsBlocked) {
+                problem = when (e.reason) {
+                    RowsBlocked.Reason.TABLE -> R.string.rows_table
+                    RowsBlocked.Reason.ARRAY -> R.string.rows_array
+                    RowsBlocked.Reason.PIVOT -> R.string.rows_pivot
+                    RowsBlocked.Reason.FULL -> R.string.rows_full
+                    RowsBlocked.Reason.FORMULA -> R.string.rows_failed
+                }
+            } catch (e: Exception) {
+                Log.w("ExcelSession", "No se pudo hacer el cambio", e)
+                problem = R.string.rows_failed
+            } catch (e: VirtualMachineError) {
+                Log.w("ExcelSession", "Sin memoria para el cambio", e)
+                problem = R.string.rows_failed
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     private fun select(at: CellPos?) {
+        corner = null
         val target = at?.let { pos -> workbook.all[pos.sheet].mergeAt(pos.row, pos.column)?.let { pos.copy(row = it.top, column = it.left) } ?: pos }
         active = target
         problem = target?.let(::obstacle)
@@ -187,8 +364,7 @@ class ExcelSession(
                 } else {
                     val (new, step) = result
                     workbook = new
-                    undoable = undoable + step
-                    redoable = emptyList()
+                    done(step)
                     initialText = input.text
                     busy = false
                     then()
@@ -202,7 +378,7 @@ class ExcelSession(
     private fun apply(book: Workbook, at: CellPos, format: Int, entered: CellInput): Pair<Workbook, Step>? {
         val current = book.formats.getOrNull(format)?.number
         val needsFormat = entered.code != null && (current == null || current.isGeneral)
-        val (formatted, newFormat) = if (needsFormat) book.withFormat(format, entered.code, entered.codeId) else book to format
+        val (formatted, newFormat) = if (needsFormat) book.withFormat(format, FormatChange(code = entered.code, codeId = entered.codeId)) else book to format
         val look = formatted.formats.getOrNull(newFormat)
         val text = look?.number?.let { XlsxReader.shownText(entered.value, entered.formula, it) }
             ?: XlsxReader.shownText(entered.value, entered.formula, NumberFormat("General", book.locale))
@@ -220,29 +396,38 @@ class ExcelSession(
             engine.sync(book, listOf(at))
             return null
         }
-        return changedBook.with(result.changes) to Step(result.changes.keys.associateWith(book::cell), result.changes)
+        return changedBook.with(result.changes) to CellStep(result.changes.keys.associateWith(book::cell), result.changes)
     }
 
     fun undo() = travel(undoable.lastOrNull()?.takeIf { !typing }) { step ->
         undoable = undoable.dropLast(1)
         redoable = redoable + step
-        step.before
+        when (step) {
+            is CellStep -> put(step.before)
+            is RowStep -> enter(step.before, step.bookBefore)
+        }
     }
 
     fun redo() = travel(redoable.lastOrNull()) { step ->
         redoable = redoable.dropLast(1)
         undoable = undoable + step
-        step.after
+        when (step) {
+            is CellStep -> put(step.after)
+            is RowStep -> enter(step.after, step.bookAfter)
+        }
     }
 
-    private fun travel(step: Step?, move: (Step) -> Map<CellPos, SheetCell?>) {
+    private fun travel(step: Step?, move: (Step) -> Unit) {
         if (busy || saving) return
         // Lo que está a medio escribir es lo primero que se deshace.
         if (step == null) return cancelTyping()
-        val cells = move(step)
+        move(step)
+        select(active)
+    }
+
+    private fun put(cells: Map<CellPos, SheetCell?>) {
         workbook = workbook.with(cells)
         recalculator?.sync(workbook, cells.keys)
-        select(active)
     }
 
     private var writing: Step? = null
@@ -256,8 +441,12 @@ class ExcelSession(
     /** Prepara una copia de los cambios que se puede escribir mientras se sigue editando. */
     fun draft(): (File) -> Unit {
         val book = workbook
-        val touched = undoable.flatMapTo(HashSet(completed.keys)) { it.after.keys }
-        return { verifiedXlsx(source, book, touched.filterTo(HashSet()) { book.cell(it) !== original.cell(it) }, it) }
+        val from = stage
+        val steps = undoable.takeLastWhile { it is CellStep }
+        return { target ->
+            val touched = steps.flatMapTo(HashSet(from.completed.keys)) { (it as CellStep).after.keys }
+            verifiedXlsx(from.source, book, touched.filterTo(HashSet()) { book.cell(it) !== from.original.cell(it) }, target)
+        }
     }
 
     fun onSaved() {
@@ -265,6 +454,6 @@ class ExcelSession(
     }
 
     fun close() {
-        source.delete()
+        files.forEach { it.delete() }
     }
 }

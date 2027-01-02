@@ -54,100 +54,13 @@ fun verifiedXlsx(source: File, book: Workbook, changed: Set<CellPos>, target: Fi
                 check(cell.value == other?.value && cell.formula == other?.formula && cell.text == other?.text.orEmpty()) {
                     "No coincide ${columnName(column)}${row + 1} de ${expected.name}"
                 }
+                if (cell.format >= book.formats.size - book.added.size) {
+                    check(cell.style == copy.formats.getOrNull(found.formatAt(row, column))?.style) { "No tiene su formato ${columnName(column)}${row + 1} de ${expected.name}" }
+                }
             }
         }
     }
 }
-
-private fun decode(bytes: ByteArray): String = when {
-    bytes.size > 1 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
-    bytes.size > 1 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
-    else -> {
-        val start = if (bytes.size > 2 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte()) 3 else 0
-        val declared = Regex("^<\\?xml[^>]*encoding=[\"']([^\"']+)").find(String(bytes, start, minOf(200, bytes.size - start), Charsets.ISO_8859_1))
-        String(bytes, start, bytes.size - start, declared?.let { charset(it.groupValues[1]) } ?: Charsets.UTF_8)
-    }
-}.let { text ->
-    // Se escribe siempre en UTF-8.
-    ENCODING.find(text)?.let { text.replaceRange(it.groups[1]!!.range, "UTF-8") } ?: text
-}
-
-private val ENCODING = Regex("^<\\?xml[^>]*encoding=[\"']([^\"']+)")
-
-private class Tag(val start: Int, val end: Int, val name: String, val closing: Boolean, val empty: Boolean, private val xml: String) {
-    val local get() = name.substringAfterLast(':')
-    val prefix get() = name.substringBeforeLast(':', "").let { if (it.isEmpty()) "" else "$it:" }
-    val text get() = xml.substring(start, end)
-    fun attribute(key: String) = Regex("\\s$key\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')").find(text)?.let { it.groupValues[1] + it.groupValues[2] }
-}
-
-/** La etiqueta siguiente a [from], saltando comentarios, instrucciones y CDATA. */
-private fun nextTag(xml: String, from: Int): Tag? {
-    var i = from
-    while (true) {
-        i = xml.indexOf('<', i)
-        if (i < 0) return null
-        fun skip(end: String) = xml.indexOf(end, i).let { if (it < 0) xml.length else it + end.length }
-        when {
-            xml.startsWith("<!--", i) -> { i = skip("-->"); continue }
-            xml.startsWith("<![CDATA[", i) -> { i = skip("]]>"); continue }
-            xml.startsWith("<?", i) || xml.startsWith("<!", i) -> { i = skip(">"); continue }
-        }
-        var end = i + 1
-        var quote = ' '
-        while (end < xml.length) {
-            val c = xml[end]
-            if (quote != ' ') { if (c == quote) quote = ' ' } else if (c == '"' || c == '\'') quote = c else if (c == '>') break
-            end++
-        }
-        check(end < xml.length) { "XML cortado" }
-        val closing = xml[i + 1] == '/'
-        val nameStart = if (closing) i + 2 else i + 1
-        var nameEnd = nameStart
-        while (xml[nameEnd] != '>' && xml[nameEnd] != '/' && !xml[nameEnd].isWhitespace()) nameEnd++
-        return Tag(i, end + 1, xml.substring(nameStart, nameEnd), closing, xml[end - 1] == '/', xml)
-    }
-}
-
-/** Dónde acaba el elemento que abre [open]. */
-private fun elementEnd(xml: String, open: Tag): Int {
-    if (open.empty) return open.end
-    var depth = 1
-    var at = open.end
-    while (true) {
-        val tag = nextTag(xml, at) ?: error("XML cortado")
-        at = tag.end
-        if (tag.name == open.name) { if (tag.closing) depth-- else if (!tag.empty) depth++ }
-        if (depth == 0) return at
-    }
-}
-
-private fun find(xml: String, local: String, from: Int = 0): Tag? =
-    generateSequence(nextTag(xml, from)) { nextTag(xml, it.end) }.find { !it.closing && it.local == local }
-
-private fun dropTags(xml: String, local: String, drop: (String) -> Boolean): String {
-    val out = StringBuilder()
-    var copied = 0
-    var at = 0
-    while (true) {
-        val tag = nextTag(xml, at) ?: break
-        at = tag.end
-        if (!tag.closing && tag.local == local && drop(tag.text)) {
-            out.append(xml, copied, tag.start)
-            copied = elementEnd(xml, tag)
-            at = copied
-        }
-    }
-    return out.append(xml, copied, xml.length).toString()
-}
-
-private fun withAttribute(tag: String, key: String, value: String): String {
-    val clean = tag.replace(Regex("\\s$key\\s*=\\s*(\"[^\"]*\"|'[^']*')"), "")
-    val name = Regex("^<[^\\s/>]+").find(clean)!!.range.last + 1
-    return clean.substring(0, name) + " $key=\"$value\"" + clean.substring(name)
-}
-
-private fun withoutAttribute(tag: String, key: String) = tag.replace(Regex("\\s$key\\s*=\\s*(\"[^\"]*\"|'[^']*')"), "")
 
 /** Pide a Excel que recalcule todo al abrir, por lo que aquí no se haya podido calcular. */
 private fun recalculateOnOpen(xml: String): String {
@@ -156,66 +69,6 @@ private fun recalculateOnOpen(xml: String): String {
     val before = listOf("definedNames", "externalReferences", "functionGroups", "sheets").firstNotNullOfOrNull { find(xml, it) } ?: return xml
     val at = elementEnd(xml, before)
     return xml.substring(0, at) + "<${before.prefix}calcPr calcId=\"0\" fullCalcOnLoad=\"1\"/>" + xml.substring(at)
-}
-
-private fun addFormats(xml: String, added: List<AddedFormat>): String {
-    var out = xml
-    // Los números propios empiezan en 164.
-    val used = Regex("numFmtId\\s*=\\s*[\"'](\\d+)").findAll(xml).maxOfOrNull { it.groupValues[1].toInt() } ?: 0
-    val custom = added.filter { it.id == null }.map { it.code }.distinct().withIndex().associate { (i, code) -> code to maxOf(used + 1, 164) + i }
-
-    val list = find(out, "cellXfs") ?: error("Sin formatos")
-    val end = elementEnd(out, list)
-    val originals = ArrayList<String>()
-    var at = list.end
-    while (at < end) {
-        val tag = nextTag(out, at) ?: break
-        if (tag.closing) break
-        at = elementEnd(out, tag)
-        originals += out.substring(tag.start, at)
-    }
-    val new = added.joinToString("") { format ->
-        val original = originals.getOrNull(format.base) ?: "<${list.prefix}xf/>"
-        val open = nextTag(original, 0)!!
-        val changed = withAttribute(withAttribute(open.text, "numFmtId", (format.id ?: custom[format.code]).toString()), "applyNumberFormat", "1")
-        changed + original.substring(open.end)
-    }
-    val head = withAttribute(list.text.removeSuffix("/>").removeSuffix(">") + ">", "count", (originals.size + added.size).toString())
-    out = out.substring(0, list.start) + head + originals.joinToString("") + new + "</${list.name}>" + out.substring(end)
-
-    if (custom.isNotEmpty()) {
-        val prefix = list.prefix
-        val items = custom.entries.joinToString("") { (code, id) -> "<${prefix}numFmt numFmtId=\"$id\" formatCode=\"${escape(code, true)}\"/>" }
-        val formats = find(out, "numFmts")
-        out = if (formats == null) {
-            val root = find(out, "styleSheet") ?: error("Sin formatos")
-            out.substring(0, root.end) + "<${prefix}numFmts count=\"${custom.size}\">$items</${prefix}numFmts>" + out.substring(root.end)
-        } else {
-            val stop = elementEnd(out, formats)
-            val inside = if (formats.empty) "" else out.substring(formats.end, out.lastIndexOf('<', stop - 1))
-            val count = Regex("<[^/!?][^>]*numFmtId").findAll(inside).count() + custom.size
-            val open = withAttribute(formats.text.removeSuffix("/>").removeSuffix(">") + ">", "count", count.toString())
-            out.substring(0, formats.start) + open + inside + items + "</${formats.name}>" + out.substring(stop)
-        }
-    }
-    return out
-}
-
-private fun escape(text: String, attribute: Boolean = false): String = buildString {
-    text.forEachIndexed { i, c ->
-        when {
-            c == '&' -> append("&amp;")
-            c == '<' -> append("&lt;")
-            c == '>' -> append("&gt;")
-            c == '"' && attribute -> append("&quot;")
-            c == '\r' -> append("&#13;")
-            // XML no admite otros caracteres de control ni medios caracteres sueltos.
-            c < ' ' && c != '\n' && c != '\t' || c == '\uFFFE' || c == '\uFFFF' -> Unit
-            c.isHighSurrogate() && text.getOrNull(i + 1)?.isLowSurrogate() != true -> Unit
-            c.isLowSurrogate() && text.getOrNull(i - 1)?.isHighSurrogate() != true -> Unit
-            else -> append(c)
-        }
-    }
 }
 
 /** Texto que se puede guardar tal cual, para que lo que se ve sea lo que se guarda. */
@@ -335,6 +188,9 @@ private class SheetEditor(private val xml: String, private val book: Workbook, p
                 val old = formula?.let { xml.substring(it.start, elementEnd(xml, it)) }
                 val lost = formula?.attribute("t") == "shared" && formula.attribute("si") in orphans
                 when {
+                    // Solo ha cambiado su formato: el contenido puede llevar letras de varios estilos.
+                    new != null && !new.edited && new.formula == null ->
+                        out.append(withAttribute(withAttribute(cell.text, "r", reference(row, column)), "s", "${new.format}")).append(xml, cell.end, stop)
                     changed && new?.formulaKept == true -> out.append(write(row, column, new, cell, if (lost) null else old.orEmpty()))
                     changed -> new?.let { out.append(write(row, column, it)) }
                     lost -> sheet.cell(row, column)?.let { out.append(write(row, column, it, cell)) }
@@ -369,7 +225,7 @@ private class SheetEditor(private val xml: String, private val book: Workbook, p
         var open = old?.text?.removeSuffix("/>")?.removeSuffix(">")?.plus(">") ?: "<${prefix}c>"
         open = withoutAttribute(open, "t")
         if (type != null) open = withAttribute(open, "t", type)
-        if (cell.format != 0) open = withAttribute(open, "s", cell.format.toString())
+        open = if (cell.format != 0) withAttribute(open, "s", cell.format.toString()) else withoutAttribute(open, "s")
         open = withAttribute(open, "r", reference(row, column))
         val content = when {
             inline -> "<${prefix}is><${prefix}t xml:space=\"preserve\">${escape(value)}</${prefix}t></${prefix}is>"

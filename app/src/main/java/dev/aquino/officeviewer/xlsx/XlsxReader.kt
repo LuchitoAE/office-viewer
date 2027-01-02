@@ -27,6 +27,9 @@ class XlsxReader(private val zip: ZipFile, private val locale: Locale) {
 
     fun stylesPart(): String? = relationships(mainPart()).values.firstOrNull { it.type == "styles" }?.target
 
+    /** Las partes de las que depende [owner], con su tipo. */
+    fun related(owner: String): Map<String, String> = relationships(owner).values.associate { it.target to it.type }
+
     fun read(): Workbook {
         val main = mainPart()
         val book = xml(main) ?: error("No es un libro de Excel")
@@ -229,6 +232,7 @@ class XlsxReader(private val zip: ZipFile, private val locale: Locale) {
             SheetLayout(
                 widths, heights, defaultWidth, defaultHeight, merges, frozenRows, frozenColumns,
                 BlankFormats(sorted, rowFormats, columnFormats), tables, headers + pivots, protected,
+                pivots, arrays.map { it.first },
             ),
             hidden, path,
         )
